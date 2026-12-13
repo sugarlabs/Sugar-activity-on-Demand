@@ -144,7 +144,9 @@ class TestServerAddress(unittest.TestCase):
 
     def test_rejects_addresses_that_cannot_work(self):
         for address in ('', 'http://', 'ftp://host', 'file:///etc/passwd',
-                        'localhost:port', 'http://host:99999'):
+                        'localhost:port', 'http://host:99999',
+                        'bad host', 'host:0', 'host:', 'user:pw@host',
+                        'host?query', 'host#fragment'):
             with self.subTest(address=address):
                 with self.assertRaises(ProviderError):
                     _server_endpoint(address, '/api/generate')
@@ -165,6 +167,15 @@ class TestLocalServerProvider(_ServerTestCase):
         _path, headers, payload = self.server.requests[0]
         self.assertNotIn('Authorization', headers)
         self.assertEqual('my-model', payload['model'])
+
+    def test_environment_key_stays_with_its_server(self):
+        os.environ['LOCAL_SERVER_API_KEY'] = 'key'
+        self._provider().generate_plan('s', 'u')
+        self.assertNotIn('Authorization', self.server.requests[0][1])
+        os.environ['AOD_LOCAL_SERVER_ENDPOINT'] = self.address + '/v1'
+        self._provider().generate_plan('s', 'u')
+        self.assertEqual(
+            'Bearer key', self.server.requests[1][1]['Authorization'])
 
     def test_optional_key_is_sent(self):
         self._provider(api_key='secret').generate_plan('system', 'user')
@@ -291,6 +302,11 @@ class TestRegistration(_ServerTestCase):
         # 'local' already means the offline template.
         self.assertEqual('local-template', normalize_provider_name('local'))
 
+    def test_ollama_endpoint_alone_selects_ollama(self):
+        os.environ['AOD_OLLAMA_ENDPOINT'] = self.address
+        self.assertEqual('ollama', get_default_provider_name())
+        self.assertEqual('ollama', get_local_provider_name())
+
     def test_environment_defaults(self):
         os.environ['AOD_LOCAL_SERVER_MODEL'] = 'my-model'
         self.assertEqual('local-server', get_default_provider_name())
@@ -331,6 +347,21 @@ class TestSavedSettings(_ServerTestCase):
         self.assertEqual('my-model', provider.model)
         provider.generate_plan('s', 'u')
         self.assertEqual(1, len(self.server.requests))
+
+    def test_changing_server_does_not_forward_a_saved_key(self):
+        self.service.configure_provider(
+            'local-server', api_key='key', model='my-model',
+            endpoint=self.address, persist=True)
+        with self.assertRaisesRegex(ProviderError, 'another local server'):
+            self.service.configure_provider(
+                'local-server', model='my-model',
+                endpoint='other.test', persist=True)
+        provider = self.service.configure_provider(
+            'local-server', model='new-model',
+            endpoint='http://' + self.address + '/v1', persist=True)
+        provider.generate_plan('s', 'u')
+        self.assertEqual(
+            'Bearer key', self.server.requests[0][1]['Authorization'])
 
     def test_last_saved_local_provider_wins(self):
         self.service.configure_provider(

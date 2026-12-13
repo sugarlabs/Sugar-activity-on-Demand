@@ -1405,15 +1405,22 @@ class LocalServerProvider(OpenAIProvider):
     name = 'local-server'
     label = 'Local server'
 
+    @staticmethod
+    def endpoint_for(address):
+        return _server_endpoint(
+            address or os.environ.get('AOD_LOCAL_SERVER_ENDPOINT') or
+            _DEFAULT_ENDPOINTS['local-server'], '/v1/chat/completions')
+
     def __init__(self, api_key=None, model=None, endpoint=None):
-        # Optional: only servers started with an API key check it.
-        self._api_key = api_key or os.environ.get('LOCAL_SERVER_API_KEY', '')
-        self.model = model or os.environ.get('AOD_LOCAL_SERVER_MODEL', '')
-        self._endpoint = _server_endpoint(
-            endpoint or os.environ.get('AOD_LOCAL_SERVER_ENDPOINT') or
-            _DEFAULT_ENDPOINTS['local-server'],
-            '/v1/chat/completions',
-        )
+        self._endpoint = self.endpoint_for(endpoint)
+        self._api_key = api_key or ''
+        # Never send the environment's key to a different server typed
+        # into the settings panel.
+        if not api_key and os.environ.get('LOCAL_SERVER_API_KEY') and \
+                self._endpoint == self.endpoint_for(None):
+            self._api_key = os.environ['LOCAL_SERVER_API_KEY']
+        self.model = (model or os.environ.get(
+            'AOD_LOCAL_SERVER_MODEL', '')).strip()
         self._user_agent = 'SugarActivityOnDemand/1.0'
         if not self.model:
             raise ProviderError(
@@ -1546,8 +1553,13 @@ def _server_endpoint(address, api_path):
     address = address.rstrip('/')
     try:
         parts = urllib.parse.urlsplit(address)
-        valid = parts.scheme in ('http', 'https') and bool(parts.hostname)
-        parts.port  # Raises ValueError when it is not a usable number.
+        valid = (
+            parts.scheme in ('http', 'https') and bool(parts.hostname)
+            and parts.username is None and parts.port != 0
+            and not parts.netloc.endswith(':')
+            and not any(char.isspace() for char in address)
+            and not any(char in address for char in ('?', '#', '\\'))
+        )
     except ValueError:
         valid = False
     if not valid:
@@ -1960,13 +1972,7 @@ def get_default_provider_name():
                  'freemodel', 'sugar-ai'):
         if _is_cloud_provider_configured(name):
             return name
-    if os.environ.get('AOD_OLLAMA_MODEL') or \
-            os.environ.get('AOD_OLLAMA_URL') or \
-            os.environ.get('OLLAMA_HOST'):
-        return 'ollama'
-    if _is_provider_configured('local-server'):
-        return 'local-server'
-    return 'local-template'
+    return get_local_provider_name()
 
 
 def get_local_provider_name():
@@ -2013,6 +2019,7 @@ def _is_provider_configured(name):
         )
         return any((
             os.environ.get('AOD_OLLAMA_MODEL'),
+            os.environ.get('AOD_OLLAMA_ENDPOINT'),
             os.environ.get('AOD_OLLAMA_URL'),
             os.environ.get('OLLAMA_HOST'),
             provider == 'ollama',

@@ -25,6 +25,8 @@ from service.jobs import STATUS_PROVIDER
 from service.jobs import STATUS_QUEUED
 from service.jobs import STATUS_VALIDATING
 from llm.providers import LOCAL_PROVIDER_NAMES
+from llm.providers import LocalServerProvider
+from llm.providers import ProviderError
 from llm.providers import create_provider
 from llm.providers import get_default_provider_name
 from llm.providers import get_local_provider_name
@@ -255,7 +257,9 @@ class AODService:
                 status['configured'] = True
                 status['model'] = provider.model
                 status['reason'] = ''
-            elif credentials.get('has_api_key') or local_configured:
+            elif local_configured or (status['name'] not in
+                                      LOCAL_PROVIDER_NAMES and
+                                      credentials.get('has_api_key')):
                 status['available'] = True
                 status['configured'] = True
                 status['model'] = credentials.get('model') or status['model']
@@ -269,6 +273,12 @@ class AODService:
         if not persist:
             model = model or saved['model']
             endpoint = endpoint or saved['endpoint']
+        if provider_name == 'local-server' and saved['api_key'] and \
+                not api_key and LocalServerProvider.endpoint_for(endpoint) != \
+                LocalServerProvider.endpoint_for(saved['endpoint']):
+            raise ProviderError(
+                'The saved key belongs to another local server. Remove it '
+                'or enter a key for the new address.')
         # Build it first: settings that cannot work (a mistyped address, no
         # model name) must not replace ones that do.
         provider = create_provider(

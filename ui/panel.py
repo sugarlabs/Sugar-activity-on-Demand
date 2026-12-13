@@ -44,6 +44,8 @@ from gettext import gettext as _
 
 import cairo
 
+from llm.providers import LOCAL_PROVIDER_NAMES
+
 import gi
 gi.require_version('Gtk', '3.0')
 
@@ -59,7 +61,6 @@ from sugar3.graphics.icon import Icon
 from sugar3.graphics.icon import _IconBuffer
 from sugar3.graphics.toolbutton import ToolButton
 
-from llm.providers import LOCAL_PROVIDER_NAMES
 from ui.ring import HomeRingLayout
 
 # Resolved relative to this module so it works from a repo checkout and
