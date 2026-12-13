@@ -116,6 +116,10 @@ class TestKnownApiRepairs(unittest.TestCase):
 
     def test_repairs_failed_activity_api_spellings_only(self):
         source = (
+            'from gettext import gettext as _\n'
+            'from gi.repository import Gtk\n'
+            'from sugar3.graphics import style\n'
+            'from sugar3.graphics.toolbutton import ToolButton\n'
             'self.sym_none = Gtk.RadioToolButton()\n'
             'self.sym_none.set_tooltip(_("No symmetry"))\n'
             'button = ToolButton(icon_name="edit-undo")\n'
@@ -134,7 +138,9 @@ class TestKnownApiRepairs(unittest.TestCase):
         )
 
     def test_does_not_rewrite_unrelated_tooltip_call(self):
-        source = 'button.set_tooltip(_("Keep"))\n'
+        source = (
+            'from gettext import gettext as _\n'
+            'button.set_tooltip(_("Keep"))\n')
 
         repaired, repairs = apply_known_api_repairs(source)
 
@@ -163,6 +169,28 @@ class TestKnownApiRepairs(unittest.TestCase):
             {'journal_file_exists', 'forbidden_os_import'},
             {repair['kind'] for repair in repairs},
         )
+
+    def test_drawing_area_asks_for_the_clicks_it_handles(self):
+        source = (
+            'from gi.repository import Gdk\n'
+            'from gi.repository import Gtk\n'
+            'class Game:\n'
+            '    def build(self):\n'
+            '        self.area = Gtk.DrawingArea()\n'
+            "        self.area.connect('button-press-event', self.click)\n"
+        )
+
+        self.assertTrue(any('never asks GTK' in issue
+                            for issue in find_known_api_issues(source)))
+        repaired, repairs = apply_known_api_repairs(source)
+
+        self.assertEqual(['drawing_area_event_mask'],
+                         [repair['kind'] for repair in repairs])
+        self.assertIn(
+            '        self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)\n'
+            '        self.area.connect(', repaired)
+        self.assertEqual([], find_known_api_issues(repaired))
+        self.assertEqual((repaired, []), apply_known_api_repairs(repaired))
 
     def test_keeps_os_when_other_filesystem_usage_remains(self):
         source = (

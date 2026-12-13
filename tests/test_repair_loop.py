@@ -307,6 +307,36 @@ class TestRepairLoop(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertEqual('invalid_response', result.history[0]['outcome'])
 
+    def test_markdown_fences_around_patches_are_tolerated(self):
+        body = (
+            '        value = "broken"\n=======\n'
+            '        value = "fixed"\n>>>>>>> REPLACE\n')
+        for response in (
+                '```SEARCH\n' + body + '```',
+                '```\n<<<<<<< SEARCH\n' + body + '```\n',
+                '```python\n<<<<<<< SEARCH\n' + body + '\n```'):
+            result = repair_candidate(
+                _Provider([response]), _SOURCE, 'broken',
+                lambda candidate: True, max_attempts=1)
+            self.assertTrue(result.success, response)
+            self.assertIn('value = "fixed"', result.source)
+            self.assertNotIn('```', result.source)
+
+    def test_repeated_patch_is_told_why_it_failed(self):
+        patch = _patch('        value = "broken"', '        value = "worse"')
+        provider = _Provider([patch, patch, patch])
+        result = repair_candidate(
+            provider, _SOURCE, 'broken',
+            lambda candidate: RepairCheckResult(
+                False, 'worse is not a real value', False),
+            max_attempts=3)
+        self.assertEqual(
+            ['verification_rejected', 'response_cycle_detected',
+             'response_cycle_detected'],
+            [entry['outcome'] for entry in result.history])
+        self.assertIn('already rejected', provider.prompts[2][1])
+        self.assertIn('worse is not a real value', provider.prompts[2][1])
+
     def test_candidate_cycle_keeps_best_source_until_attempt_limit(self):
         source = 'prefix = True\nstate = "a"\n'
         provider = _Provider([

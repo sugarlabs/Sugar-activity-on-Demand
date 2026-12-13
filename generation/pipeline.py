@@ -6,6 +6,7 @@ import json
 import hashlib
 import inspect
 import os
+import re
 import time
 from dataclasses import replace
 
@@ -35,6 +36,7 @@ from generation.rag import build_corpus
 from generation.rag import search
 from generation.refine import build_refine_system_prompt
 from generation.refine import build_refine_user_prompt
+from generation.refine import clean_patch_response
 from generation.refine import parse_search_replace
 from generation.refine import apply_patches
 from generation.refine import validate_refinement_result
@@ -45,6 +47,7 @@ from generation.repair_loop import patches_replace_whole_file
 from generation.repair_loop import repair_candidate
 from generation.repair_loop import response_contains_only_patches
 from generation.runtime_check import run_runtime_check
+from generation.runtime_harness import PHASES as RUNTIME_PHASES
 from generation.validator import validate_activity_source_for_request
 
 
@@ -64,6 +67,12 @@ class PipelineError(Exception):
 
 
 _LOCAL_PROVIDER_NAMES = ('local', 'local-template')
+
+
+_RUNTIME_PHASE_RE = re.compile(r'(?m)^Failed while (.+)\.$')
+_RUNTIME_FAILURE_RE = re.compile(
+    r'(?m)^(?:Activity failed to start: .*'
+    r'|[\w.]*(?:Error|Exception|Exit|Interrupt)\b.*)$')
 
 
 def _env_int(name, default):
@@ -1003,7 +1012,9 @@ def _repair_existing_source(provider, spec, plan, source, diagnostics,
 
     best = {
         'score': _diagnostic_score(diagnostics),
+        'failures': _runtime_failures(diagnostics),
     }
+    seen_failures = set(best['failures'])
 
     def verify_candidate(candidate):
         if validate_code:
@@ -1023,13 +1034,21 @@ def _repair_existing_source(provider, spec, plan, source, diagnostics,
             candidate_diagnostics, provider)
         score = _diagnostic_score(candidate_diagnostics)
         improved = score > best['score']
-        # Runtime failures have no reliable ordering without explicit harness
-        # phases.  A different traceback is not necessarily progress (it can
-        # be a worse startup crash or timeout), so only a higher gate score or
-        # a fully passing candidate is committed.
-        accept_candidate = bool(passed or improved)
+        # Most drafts have several bugs, and fixing one only reveals the
+        # next.  The score includes how far the activity ran, so a worse
+        # startup crash or a timeout never counts as progress.  Within one
+        # phase, a patch makes progress when a reported failure is gone and
+        # every failure left is one this repair has not produced before.
+        failures = _runtime_failures(candidate_diagnostics)
+        fixed_one = bool(
+            score == best['score'] and failures and
+            best['failures'] - failures and
+            not (failures - best['failures']) & seen_failures)
+        seen_failures.update(failures)
+        accept_candidate = bool(passed or improved or fixed_one)
         if accept_candidate:
             best['score'] = score
+            best['failures'] = failures
             progress.report_immediate(
                 'generating', 0.66,
                 'Committed an improved repair candidate', {
@@ -1074,11 +1093,24 @@ def _diagnostic_score(diagnostics):
     if stage == 'passed':
         return 3000
     if stage == 'runtime_check':
+        match = _RUNTIME_PHASE_RE.search(
+            str(diagnostics.get('runtime_detail', '')))
+        if match and match.group(1) in RUNTIME_PHASES:
+            return 2100 + 100 * RUNTIME_PHASES.index(match.group(1))
         return 2000
     if stage == 'runtime_unverified':
         return 2500
     errors = diagnostics.get('errors') or ()
     return 1000 - len(errors)
+
+
+def _runtime_failures(diagnostics):
+    """Return the distinct exceptions reported by the runtime check."""
+    if not isinstance(diagnostics, dict) or \
+            diagnostics.get('stage') != 'runtime_check':
+        return frozenset()
+    return frozenset(_RUNTIME_FAILURE_RE.findall(
+        str(diagnostics.get('runtime_detail', ''))))
 
 
 def _source_hash(source):
@@ -1252,6 +1284,7 @@ def refine_activity(spec, current_source, current_plan, output_root,
             }
 
     if response is not None:
+        response = clean_patch_response(response)
         if not response_contains_only_patches(response):
             patches = None
             diagnostics = {

@@ -365,8 +365,8 @@ _UI_DESIGN_REFERENCE = """Sugar whole-interface design contract:
   Clickable targets must remain comfortable for children; avoid tiny text
   links and tightly packed controls.
 - Keep activity chrome grayscale. Use COLOR_TOOLBAR_GREY, COLOR_BUTTON_GREY,
-  COLOR_SELECTION_GREY, COLOR_PANEL_GREY, COLOR_TEXT_FIELD_GREY, black, and
-  white according to their Sugar roles. Bright content colors are welcome in
+  COLOR_SELECTION_GREY, COLOR_PANEL_GREY, COLOR_TEXT_FIELD_GREY, COLOR_BLACK,
+  and COLOR_WHITE according to their Sugar roles. Bright content colors are welcome in
   drawings, simulations, and games. XO colors identify a learner or an object
   owned by that learner; they are not arbitrary branding accents.
 - Use the theme's normal font and readable black-on-white text for sustained

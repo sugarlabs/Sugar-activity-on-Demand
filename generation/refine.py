@@ -213,6 +213,24 @@ def validate_refinement_result(current_source, candidate_source, request):
     return errors
 
 
+def clean_patch_response(response):
+    """Remove the Markdown code fences some models wrap around patches.
+
+    Local models often write ```` ```SEARCH ```` in place of the opening
+    marker, or fence a block that is otherwise correct.  Only fences that
+    touch a marker are changed, so code inside a block is left alone.
+    """
+    if not isinstance(response, str):
+        return response
+    text = re.sub(
+        r'(?m)^```[^\S\n]*\w*[^\S\n]*\n(?=<<<<<<< SEARCH)', '',
+        response.strip())
+    text = re.sub(
+        r'(?m)^```[^\S\n]*SEARCH[^\S\n]*$', SEARCH_MARKER, text)
+    return re.sub(
+        r'(?m)^(>>>>>>> REPLACE)[^\S\n]*\n+```[^\S\n]*$', r'\1', text)
+
+
 def iter_search_replace_blocks(text):
     """Yield (search, replace, start, end) for every block in ``text``.
 

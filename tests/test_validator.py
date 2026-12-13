@@ -456,9 +456,12 @@ class TestAodValidator(unittest.TestCase):
         # activity Sugar-native.
         snippets = (
             "\n        button.set_tooltip_text('Add a note')\n",
-            "\n        pad = style.zoom(8)\n",
-            "\n        label.set_markup('<b>Notes</b>')\n",
-            "\n        box.get_style_context().add_class('panel')\n",
+            "\n        from sugar3.graphics import style\n"
+            "        pad = style.zoom(8)\n",
+            "\n        label = Gtk.Label()\n"
+            "        label.set_markup('<b>Notes</b>')\n",
+            "\n        box = Gtk.Box()\n"
+            "        box.get_style_context().add_class('panel')\n",
         )
         for snippet in snippets:
             source = _PLAIN_ACTIVITY_SOURCE + snippet

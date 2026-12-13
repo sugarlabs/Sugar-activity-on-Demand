@@ -1080,6 +1080,53 @@ class TestAodPipeline(unittest.TestCase):
         self.assertNotIn('class GeneratedActivity(object):',
                          result.files['activity.py'])
 
+    def _resume_with_runtime_results(self, results):
+        """Run two patches whose runtime checks return ``results``."""
+        from generation.pipeline import resume_repair
+
+        draft = _valid_activity_source(self.spec)
+        provider = _SequencedRefineProvider([
+            '<<<<<<< SEARCH\n%s\n=======\n%s\n>>>>>>> REPLACE'
+            % (before, after) for before, after in (
+                ('class GeneratedActivity(activity.Activity):',
+                 '# first fix\nclass GeneratedActivity(activity.Activity):'),
+                ('class GeneratedActivity(activity.Activity):',
+                 '# second fix\nclass GeneratedActivity(activity.Activity):'))
+        ])
+        failure = (
+            'ValueError: one\nFailed while starting the activity.')
+        with mock.patch('generation.pipeline._CODE_REPAIR_ATTEMPT_LIMIT', 2), \
+                mock.patch('generation.pipeline.run_runtime_check',
+                           side_effect=results):
+            return resume_repair(
+                self.spec, draft,
+                {'stage': 'runtime_check', 'errors': [failure],
+                 'warnings': [], 'runtime_detail': failure},
+                self.output_root, provider=provider,
+                current_plan=enrich_plan(
+                    self.spec, _FakeProvider().generate_plan(
+                        'Sugar Activity API reference', '')),
+                package_bundle=False)
+
+    def test_repair_keeps_a_fix_that_reveals_the_next_crash(self):
+        for revealed in (
+                'TypeError: two\nFailed while starting the activity.',
+                'ValueError: one\nFailed while drawing or handling input.'):
+            result = self._resume_with_runtime_results(
+                [(False, revealed), (True, 'passed')])
+            self.assertIn('# first fix', result.files['activity.py'])
+            self.assertIn('# second fix', result.files['activity.py'])
+
+    def test_repair_drops_a_patch_that_does_not_help(self):
+        for unhelpful in (
+                'ValueError: one\nFailed while starting the activity.',
+                'TypeError: two\nFailed while loading activity.py.',
+                'The activity took longer than 25 seconds to start.'):
+            result = self._resume_with_runtime_results(
+                [(False, unhelpful), (True, 'passed')])
+            self.assertNotIn('# first fix', result.files['activity.py'])
+            self.assertIn('# second fix', result.files['activity.py'])
+
     def test_resume_repair_fixes_known_api_errors_without_model_retry(self):
         from generation.pipeline import resume_repair
 

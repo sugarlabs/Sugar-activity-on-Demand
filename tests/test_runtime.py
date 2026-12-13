@@ -208,6 +208,24 @@ class TestRuntimeCheck(unittest.TestCase):
         self.assertIn('ZeroDivisionError', detail)
 
     @unittest.skipUnless(_HAVE_DISPLAY, 'needs a display')
+    def test_crash_on_click_fails(self):
+        source = _template_source().replace(
+            '        self.set_canvas(',
+            '        self._probe = Gtk.DrawingArea()\n'
+            "        self._probe.connect('button-press-event', "
+            'lambda widget, event: 1 / int(event.x < 0))\n'
+            '        self.set_canvas(self._probe)\n'
+            '        return\n'
+            '        self.set_canvas(', 1)
+        with mock.patch.dict(os.environ, {'AOD_RUNTIME_CHECK': 'on'}):
+            ok, detail = run_runtime_check(source)
+        self._skip_if_runtime_unavailable(ok, detail)
+        self.assertFalse(ok)
+        # The handler fails on all nine clicks but is reported once.
+        self.assertEqual(1, detail.count('ZeroDivisionError'), detail)
+        self.assertTrue(detail.endswith(
+            'Failed while drawing or handling input.'), detail)
+
     def test_delayed_callback_crash_fails_instead_of_shipping_partial_game(self):
         source = _template_source().replace(
             '        self.set_canvas(canvas)',
