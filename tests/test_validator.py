@@ -322,7 +322,10 @@ class TestAodValidator(unittest.TestCase):
         for prompt in (
                 'A counting practice for my students.',
                 'A two-digit addition practice game.',
-                'Name the color of each fruit game.'):
+                'Name the color of each fruit game.',
+                'Match the fraction pairs to clear each level.',
+                'Flip cards that appear in pairs.',
+                'Drag each pair of equal fractions into a box.'):
             spec = ActivitySpec('Solo Demo', prompt, 'logic_math', 'MIT')
             plan = enrich_plan(spec, {'template': 'utility'})
             report = validate_activity_source_for_request(source, spec, plan)
@@ -334,14 +337,18 @@ class TestAodValidator(unittest.TestCase):
     def test_real_pairing_phrases_still_trigger_two_learner_gate(self):
         source = _PLAIN_ACTIVITY_SOURCE + \
             "\n        button.set_tooltip_text('Add a note')\n"
-        spec = ActivitySpec(
-            'Pair Demo', 'Two students take turns and play together.',
-            'games', 'MIT')
-        plan = enrich_plan(spec, {'template': 'utility'})
-        report = validate_activity_source_for_request(source, spec, plan)
-        self.assertTrue(
-            any('Two-learner' in error for error in report.errors),
-            report.errors)
+        for prompt in (
+                'Two students take turns and play together.',
+                'Learners work in pairs to sort shapes.',
+                'A sorting game for a pair of students.',
+                'Student pairs solve each puzzle.'):
+            spec = ActivitySpec('Demo', prompt, 'games', 'MIT')
+            plan = enrich_plan(spec, {'template': 'utility'})
+            report = validate_activity_source_for_request(source, spec, plan)
+            with self.subTest(prompt=prompt):
+                self.assertTrue(
+                    any('Two-learner' in error for error in report.errors),
+                    report.errors)
 
     def test_source_terms_are_word_anchored(self):
         # 'return' must not satisfy the 'turn' requirement; real 'turns'

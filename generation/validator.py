@@ -292,14 +292,21 @@ def validate_activity_source_for_request(source, spec, plan=None):
 
     # Bare 'two'/'student(s)' are audience or numeric phrasing ("a quiz
     # for my students", "two-digit addition"), not proof of a two-learner
-    # activity; require an actual pairing phrase or pairing word.
+    # activity; require an actual pairing phrase or pairing word.  Bare
+    # 'pair(s)' is usually content ("match the fraction pairs"), so it only
+    # counts when it pairs people.
+    people = r'(players?|students?|learners?|kids|children|teams?)'
     two_learner_request = (
         _has_any(prompt_words, (
-            'pair', 'pairs', 'partner', 'partners', 'team', 'teams',
+            'partner', 'partners', 'team', 'teams',
             'together', 'collaborative', 'collaboration')) or
         re.search(
-            r'\b(two|2)\s+(players?|students?|learners?|kids|children|'
-            r'teams?)\b',
+            r'\b(two|2)\s+%(people)s\b|'
+            r'\bpairs?\s+of\s+%(people)s\b|'
+            r'\b%(people)s\s+pairs?\b|'
+            r'\b(work|play|learn|practi[cs]e|working|playing)\s+'
+            r'(in|as)\s+(a\s+)?pairs?\b|'
+            r'\bpair\s+(up|work|activity|game)\b' % {'people': people},
             prompt.lower()) is not None
     )
     if two_learner_request:
