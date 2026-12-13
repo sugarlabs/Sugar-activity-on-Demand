@@ -72,6 +72,7 @@ class _CodegenProvider(_FakeProvider):
     def generate_activity_source(self, system_prompt, user_prompt,
                                  timeout=90, stream_callback=None):
         self.codegen_calls += 1
+        self.codegen_prompt = user_prompt
         if 'complete Python source for activity.py' not in system_prompt:
             raise AssertionError('Missing code generation instructions')
         return self.source
@@ -598,6 +599,17 @@ class TestAodPipeline(unittest.TestCase):
         self.assertEqual('provider', result.plan['code_source'])
         self.assertEqual(1, provider.codegen_calls)
         self.assertIn('# provider-codegen-marker', result.files['activity.py'])
+
+    def test_local_codegen_keeps_controls_guidance_with_request(self):
+        for name in ('ollama', 'local-server', 'openai'):
+            with self.subTest(provider=name):
+                provider = _CodegenProvider(_valid_activity_source(self.spec))
+                provider.name = name
+                generate_activity(
+                    self.spec, self.output_root, provider=provider)
+                self.assertEqual(
+                    name != 'openai',
+                    'Gtk.Button(label=...)' in provider.codegen_prompt)
 
     def test_provider_codegen_reports_draft_source_progress(self):
         events = []

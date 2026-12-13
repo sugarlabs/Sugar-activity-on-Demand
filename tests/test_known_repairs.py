@@ -10,6 +10,21 @@ from generation.known_repairs import find_known_api_issues
 
 class TestKnownApiRepairs(unittest.TestCase):
 
+    def test_gtk_label_font_and_missing_sugar_import(self):
+        source = (
+            'from gi.repository import Gtk\n'
+            'label = Gtk.Label(label="Δ", font_desc="Sans 48")\n'
+            'other = Gtk.Label(font_desc="Sans 14", label="ok")\n'
+            'button = sugar3.graphics.toolbutton.ToolButton("go-next")\n'
+            'custom = MyLabel(font_desc="Sans 12")\n')
+        repaired, repairs = apply_known_api_repairs(source)
+        self.assertEqual(2, repairs[0]['count'])
+        self.assertIn('import sugar3\n', repaired)
+        self.assertIn('Gtk.Label(label="Δ")', repaired)
+        self.assertIn('Gtk.Label(label="ok")', repaired)
+        self.assertIn('MyLabel(font_desc="Sans 12")', repaired)
+        self.assertEqual((repaired, []), apply_known_api_repairs(repaired))
+
     def test_adds_missing_cairo_import_for_gradient_canvas(self):
         source = (
             'import gi\n'

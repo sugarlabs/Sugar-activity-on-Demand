@@ -27,6 +27,7 @@ from generation.generator import package_project
 from generation.generator import read_project_files
 from generation.icons import request_icon_svg
 from generation.known_repairs import apply_known_api_repairs
+from llm.providers import LOCAL_PROVIDER_NAMES
 from llm.providers import ProviderError
 from llm.providers import ProviderImageUnsupportedError
 from llm.providers import get_configured_provider
@@ -694,7 +695,19 @@ def _generate_activity_source_with_provider(
 
     system_prompt = build_codegen_system_prompt(
         spec, plan, references, code_size=code_size)
-    user_prompt = build_codegen_user_prompt(spec, plan)
+    # Small local models tend to apply toolbar rules to the learner's
+    # workspace. Keep the GTK distinction next to the actual request.
+    guidance = ''
+    if getattr(provider, 'name', None) in LOCAL_PROVIDER_NAMES:
+        guidance = (
+            'Implement the learner interaction first. For choices and '
+            'labelled controls in the canvas use Gtk.Button(label=...) '
+            'and connect each clicked signal to a working callback. '
+            'Only toolbar items use ToolButton. For displaying changing '
+            'text use Gtk.Label with set_text or set_markup. Keep state '
+            'on self. For a matching activity let learners pick two items, '
+            'check the pair and give visible feedback.')
+    user_prompt = build_codegen_user_prompt(spec, plan, guidance)
     progress.report('generating', 0.56,
                     'Asking the model to write activity.py once')
     stream_callback = _make_codegen_stream_callback(progress, 1, provider)

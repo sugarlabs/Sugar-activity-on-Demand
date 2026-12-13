@@ -37,6 +37,7 @@ _IMPORT_FOR_NAME = {
         'from sugar3.graphics.radiotoolbutton import RadioToolButton',
     'activity': 'from sugar3.activity import activity',
     'style': 'from sugar3.graphics import style',
+    'sugar3': 'import sugar3',
 }
 _IMPORT_FOR_NAME.update(
     (name, 'import %s' % name)
@@ -49,6 +50,11 @@ _MODULE_NAMES = {
     '__spec__',
 }
 _MAX_LISTED_NAMES = 60
+
+# Pattern matching nodes only exist on Python 3.10 and newer.
+_MATCH_MAPPING = getattr(ast, 'MatchMapping', ())
+_NAMED_PATTERNS = tuple(getattr(ast, name) for name in ('MatchAs', 'MatchStar')
+                        if hasattr(ast, name))
 
 
 def find_name_issues(source):
@@ -142,11 +148,11 @@ def _undefined_names(tree):
             bound.add(node.arg)
         elif isinstance(node, (ast.Global, ast.Nonlocal)):
             bound.update(node.names)
-        elif isinstance(node, ast.MatchMapping):
+        elif isinstance(node, _MATCH_MAPPING):
             bound.add(node.rest)
         elif isinstance(node, (
                 ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
-                ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+                ast.ExceptHandler) + _NAMED_PATTERNS):
             bound.add(node.name)
     return {name: line for name, line in loaded.items() if name not in bound}
 
@@ -310,8 +316,11 @@ def _repair_sugar_imports(source):
             continue
         replacement = ''
         if kept:
-            replacement = ast.unparse(ast.ImportFrom(
-                module=node.module, names=kept, level=0)) + '\n'
+            # ast.unparse is unavailable on Python 3.8.
+            names = [alias.name + (' as ' + alias.asname if alias.asname
+                                   else '') for alias in kept]
+            replacement = 'from %s import %s\n' % (
+                node.module, ', '.join(names))
         lines[first:last] = [replacement]
         fixed.extend(changed)
     return ''.join(lines), sorted(fixed)

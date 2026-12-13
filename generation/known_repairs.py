@@ -257,9 +257,62 @@ def apply_known_api_repairs(source):
             'replacement': 'add_events',
         })
 
+    repaired, count = _repair_label_fonts(repaired)
+    if count:
+        repairs.append({
+            'kind': 'gtk_label_font',
+            'count': count,
+            'replacement': 'use the GTK theme font',
+        })
+
     repaired, name_repairs = repair_names(repaired)
     repairs.extend(name_repairs)
     return repaired, repairs
+
+
+def _repair_label_fonts(source):
+    """Drop literal font_desc arguments unsupported by GTK3 labels."""
+    if 'font_desc' not in source:
+        return source, 0
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, TypeError, ValueError):
+        return source, 0
+
+    # AST column offsets count UTF-8 bytes, including in translated labels.
+    lines = source.encode('utf-8').splitlines(keepends=True)
+    edits = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or \
+                not isinstance(node.func, ast.Attribute) or \
+                not isinstance(node.func.value, ast.Name) or \
+                node.func.value.id != 'Gtk' or node.func.attr != 'Label':
+            continue
+        for arg in node.keywords:
+            if arg.arg != 'font_desc' or not isinstance(
+                    arg.value, ast.Constant) or not isinstance(
+                        arg.value.value, str):
+                continue
+            # Python 3.8 lacks source positions on keyword nodes.
+            value = arg.value
+            line = value.lineno - 1
+            prefix = lines[line][:value.col_offset]
+            match = re.search(rb'\bfont_desc\s*=\s*$', prefix)
+            if not match or value.end_lineno != value.lineno:
+                continue
+            end = value.end_col_offset
+            start = match.start()
+            comma = re.match(rb'[ \t]*,[ \t]*', lines[line][end:])
+            if comma:
+                end += comma.end()
+            else:
+                previous = re.search(rb',[ \t]*$', prefix[:start])
+                if previous:
+                    start = previous.start()
+            edits.append((line, start, end))
+    for line, start, end in sorted(edits, reverse=True):
+        lines[line] = lines[line][:start] + lines[line][end:]
+    return b''.join(lines).decode('utf-8'), len(edits)
 
 
 def _uses_bare_cairo_api_without_import(source):
