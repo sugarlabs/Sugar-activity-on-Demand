@@ -37,6 +37,8 @@ empty or truncated responses. Image support is an explicit capability.
 | FreeModel | responses-style endpoint |
 | Claude | Anthropic Messages API |
 | Ollama | local `/api/generate` endpoint |
+| Local server | any OpenAI-compatible `/v1/chat/completions` server; key optional, model name required |
+| Sugar-AI | `/ask-llm-prompted` in chat mode with an `X-API-Key` header |
 | Local template | represented by no provider object |
 
 Provider defaults are centralized in `_provider_model()`. Do not duplicate a
@@ -53,7 +55,8 @@ For interactive service work:
 5. return no provider for `local-template`.
 
 The environment default selects the first configured cloud provider in a
-stable order, then Ollama when explicitly configured, then local-template.
+stable order, then Ollama or a local server when explicitly configured, then
+local-template.
 
 ## Credential storage
 
@@ -73,6 +76,13 @@ transport and selected HTTP failures are retried by `_urlopen_with_retry()`;
 errors reaching pipeline planning are treated as final for that request. Each
 provider normalizes malformed, blocked, refused, empty, or length-truncated
 responses into `ProviderError`.
+
+Ollama and Local server requests wait at least `AOD_LOCAL_TIMEOUT` seconds,
+because a local model may need minutes to load. Local server never sends
+`response_format`, which servers support inconsistently, and drops a leading
+`<think>` block. Sugar-AI requests are never retried, since each one counts
+against a daily quota, and it always reports `finish_reason: "stop"`, so
+truncated code is recognized by its unclosed fence.
 
 OpenRouter adds the Sugar HTTP referer/title headers and treats model reasoning
 and token budgets separately for plan and code generation. Gemini and

@@ -45,7 +45,7 @@ _RUNTIME_ENV_ALLOWLIST = {
     'XDG_SESSION_TYPE',
 }
 
-_DETAIL_LINES = 15
+_DETAIL_LINES = 40
 
 # Keep this independent of generated source.  A display variable only says
 # where GTK should try to connect; stale DISPLAY/WAYLAND_DISPLAY values are
@@ -118,6 +118,9 @@ def run_runtime_check(source, name='Generated Activity', timeout=None):
         if key in _RUNTIME_ENV_ALLOWLIST or key.startswith('LC_')
     }
     env['PYTHONPATH'] = _REPO_ROOT
+    # Without an accessibility bus GTK prints a warning that the model would
+    # otherwise receive as part of the crash report.
+    env['NO_AT_BRIDGE'] = '1'
 
     infrastructure_problem = _probe_runtime_infrastructure(env, timeout)
     if infrastructure_problem is not None:
@@ -207,6 +210,13 @@ def _failure_detail(completed, project_dir):
 def _process_detail(completed, project_dir=None):
     text = (completed.stderr or '') + '\n' + (completed.stdout or '')
     lines = [line for line in text.splitlines() if line.strip()]
+    # GTK repeats a warning such as a missing icon on every redraw, which
+    # would push the actual traceback out of the report.
+    seen_warnings = set()
+    lines = [
+        line for line in lines
+        if not line.startswith('WARNING:') or
+        not (line in seen_warnings or seen_warnings.add(line))]
     tail = lines[-_DETAIL_LINES:]
     detail = '\n'.join(tail)
     if project_dir:

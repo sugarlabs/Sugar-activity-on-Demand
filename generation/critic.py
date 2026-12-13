@@ -22,6 +22,7 @@ import inspect
 import os
 
 from generation.refine import apply_patches
+from generation.refine import clean_patch_response
 from generation.refine import parse_search_replace
 from generation.repair_loop import patches_match_uniquely
 from generation.repair_loop import patches_replace_whole_file
@@ -182,6 +183,7 @@ def run_critic_round(provider, spec, plan, source, warnings=None,
     if any(secret in response for secret in _provider_secrets(provider)):
         logging.warning('Critic reply contained credential material')
         return source
+    response = clean_patch_response(response)
     if not response_contains_only_patches(response):
         logging.warning('Critic reply contained non-patch protocol text')
         return source

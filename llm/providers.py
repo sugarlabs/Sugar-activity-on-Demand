@@ -6,6 +6,7 @@ import base64
 import json
 import logging
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -50,6 +51,17 @@ _GEMINI_CODEGEN_MAX_OUTPUT_TOKENS = _env_int(
     9000,
 )
 
+# Ollama fits an over-long prompt to the model's context window by
+# silently dropping tokens from the *front*, and the common server
+# default (2048 tokens) is far smaller than the ~5,000-token codegen
+# prompt.  The system prompt -- which carries the GeneratedActivity
+# contract, the import whitelist and the fencing rules -- sits at the
+# front, so it is exactly what gets dropped: the model then returns a
+# plausible activity that fails the "did not define GeneratedActivity"
+# check.  Request a window that holds the full prompt instead.
+# AOD_OLLAMA_NUM_CTX=0 defers to the server's own configuration.
+_OLLAMA_DEFAULT_NUM_CTX = 16384
+
 # Kimi K2.x on OpenRouter is a reasoning model with reasoning enabled by
 # default (reasoning.default_enabled=true, mandatory=false).  Reasoning
 # tokens count against the completion budget, so the default 9000-token
@@ -73,6 +85,16 @@ _REASONING_SAFE_MINIMAL_EFFORT = 'minimal'
 # short backoff turns "job failed" into "job took a moment longer".
 _TRANSIENT_HTTP_CODES = (429, 500, 502, 503, 504, 529)
 _TRANSIENT_RETRIES = _env_int('AOD_PROVIDER_TRANSIENT_RETRIES', 2)
+
+
+# A model on the learner's own machine can need minutes to load and to read
+# the prompt before its first token, so cloud-sized limits (120 s for a plan,
+# 60 s for the connection test) would fail requests that are working fine.
+_LOCAL_TIMEOUT = _env_int('AOD_LOCAL_TIMEOUT', 900)
+
+# Providers that talk to a server the user runs.  They are configured by
+# address and model name; an API key is never required.
+LOCAL_PROVIDER_NAMES = ('ollama', 'local-server')
 
 
 def _valid_reference_image(image_data, mime_type):
@@ -106,32 +128,35 @@ def _chat_user_content(user_prompt, image_data=None, mime_type=''):
     ]
 
 
-def _urlopen_with_retry(request, timeout, label):
+def _urlopen_with_retry(request, timeout, label, retries=None):
     """urlopen with short exponential backoff on transient failures.
 
     Only errors that usually clear on their own are retried (rate
     limits, 5xx responses, dropped connections and timeouts).  Auth and
     other client errors raise immediately so each caller's error
-    handling stays unchanged.
+    handling stays unchanged.  ``retries`` overrides the default count for
+    services where repeating a request is not free.
     """
+    if retries is None:
+        retries = _TRANSIENT_RETRIES
     attempt = 0
     while True:
         attempt += 1
         try:
             return urllib.request.urlopen(request, timeout=timeout)
         except urllib.error.HTTPError as error:
-            if attempt > _TRANSIENT_RETRIES or \
+            if attempt > retries or \
                     error.code not in _TRANSIENT_HTTP_CODES:
                 raise
             logging.warning(
                 '%s request got HTTP %d; retrying (%d/%d)',
-                label, error.code, attempt, _TRANSIENT_RETRIES)
+                label, error.code, attempt, retries)
         except OSError as error:
-            if attempt > _TRANSIENT_RETRIES:
+            if attempt > retries:
                 raise
             logging.warning(
                 '%s request failed (%s); retrying (%d/%d)',
-                label, error, attempt, _TRANSIENT_RETRIES)
+                label, error, attempt, retries)
         time.sleep(min(2.0 ** (attempt - 1), 4.0))
 
 
@@ -1203,13 +1228,13 @@ class OllamaProvider(LLMProvider):
             'AOD_OLLAMA_MODEL',
             'llama3.1',
         )
-        base_url = os.environ.get(
-            'AOD_OLLAMA_URL',
-            os.environ.get('OLLAMA_HOST', 'http://127.0.0.1:11434'),
-        )
-        self._endpoint = endpoint or os.environ.get(
-            'AOD_OLLAMA_ENDPOINT',
-            '%s/api/generate' % base_url.rstrip('/'),
+        self._endpoint = _server_endpoint(
+            endpoint or
+            os.environ.get('AOD_OLLAMA_ENDPOINT') or
+            os.environ.get('AOD_OLLAMA_URL') or
+            os.environ.get('OLLAMA_HOST') or
+            _DEFAULT_ENDPOINTS['ollama'],
+            '/api/generate',
         )
 
     def generate_plan(self, system_prompt, user_prompt,
@@ -1219,16 +1244,11 @@ class OllamaProvider(LLMProvider):
     def generate_text(self, system_prompt, user_prompt,
                       timeout=_PROVIDER_CODEGEN_TIMEOUT,
                       stream_callback=None, max_output_tokens=None):
-        text = self._generate_text(
+        return self._generate_text(
             system_prompt, user_prompt, timeout,
             num_predict=max_output_tokens or _CODEGEN_MAX_TOKENS,
+            stream_callback=stream_callback,
         )
-        if stream_callback is not None:
-            try:
-                stream_callback(text)
-            except Exception:
-                pass
-        return text
 
     def generate_activity_source(self, system_prompt, user_prompt,
                                  timeout=_PROVIDER_CODEGEN_TIMEOUT,
@@ -1253,27 +1273,41 @@ class OllamaProvider(LLMProvider):
         )
 
     def _generate_text(self, system_prompt, user_prompt, timeout,
-                       num_predict=None, json_mode=False):
+                       num_predict=None, json_mode=False,
+                       stream_callback=None):
         options = {
             'temperature': 0.3,
         }
         if num_predict is not None:
             options['num_predict'] = num_predict
+        # Without an explicit num_ctx the server default applies, which
+        # silently truncates the system prompt.  See _OLLAMA_DEFAULT_NUM_CTX.
+        num_ctx = _env_int('AOD_OLLAMA_NUM_CTX', _OLLAMA_DEFAULT_NUM_CTX)
+        if num_ctx > 0:
+            options['num_ctx'] = num_ctx
         payload = {
             'model': self.model,
             'prompt': '%s\n\n%s' % (system_prompt, user_prompt),
-            'stream': False,
+            'stream': stream_callback is not None,
             'options': options,
         }
         if json_mode:
             payload['format'] = 'json'
-        response_data = _post_json(
-            self._endpoint,
-            payload,
-            {'Content-Type': 'application/json'},
-            timeout,
-            'Ollama',
-        )
+        timeout = max(timeout, _LOCAL_TIMEOUT)
+        try:
+            if stream_callback is not None:
+                response_data = self._stream_response(
+                    payload, timeout, stream_callback)
+            else:
+                response_data = _post_json(
+                    self._endpoint,
+                    payload,
+                    {'Content-Type': 'application/json'},
+                    timeout,
+                    'Ollama',
+                )
+        except ProviderError as error:
+            raise self._describe_missing_model(error)
         try:
             text = response_data['response']
         except (KeyError, TypeError):
@@ -1283,6 +1317,272 @@ class OllamaProvider(LLMProvider):
                 'Ollama stopped early: output token budget exhausted '
                 '(done_reason length); the returned text is truncated.')
         return text
+
+    def _stream_response(self, payload, timeout, stream_callback):
+        """Read Ollama's one-JSON-object-per-line stream.
+
+        A local model can take minutes to write an activity; streaming shows
+        it working, and makes the timeout apply to silence rather than to
+        the whole answer.  Returns the same fields as a normal response.
+        """
+        request = urllib.request.Request(
+            self._endpoint,
+            data=json.dumps(payload).encode('utf-8'),
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+        )
+        parts = []
+        try:
+            with _urlopen_with_retry(
+                    request, timeout, self.label) as response:
+                for line in response:
+                    if not line.strip():
+                        continue
+                    event = json.loads(line.decode('utf-8'))
+                    _raise_response_error(event, self.label)
+                    if event.get('response'):
+                        parts.append(event['response'])
+                        try:
+                            stream_callback(''.join(parts))
+                        except Exception:
+                            # A failing UI callback must not abort generation.
+                            pass
+                    if event.get('done'):
+                        event['response'] = ''.join(parts)
+                        return event
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode('utf-8', errors='replace')[:500]
+            raise ProviderError('Ollama request failed with HTTP %d: %s'
+                                % (error.code, detail))
+        except (OSError, ValueError) as error:
+            raise ProviderError('Ollama request failed: %s' % error)
+        raise ProviderError('Ollama stopped before finishing its answer.')
+
+    def _describe_missing_model(self, error):
+        """Turn Ollama's bare 404 for an uninstalled model into guidance.
+
+        A learner whose pulled tag differs from the configured model (for
+        example ``llama3.1:8b`` installed while ``llama3.1`` resolves to
+        ``llama3.1:latest``) otherwise only sees an opaque HTTP 404.
+        """
+        message = str(error)
+        if 'HTTP 404' not in message or 'not found' not in message:
+            return error
+        hint = "Run 'ollama pull %s' or enter the name of an " \
+            'installed model.' % self.model
+        installed = self._installed_models()
+        if installed:
+            hint = 'Installed models: %s. %s' % (', '.join(installed), hint)
+        return ProviderError(
+            "Ollama model '%s' is not installed. %s" % (self.model, hint))
+
+    def _installed_models(self):
+        """Best-effort list of locally installed Ollama model tags."""
+        suffix = '/api/generate'
+        if not self._endpoint.endswith(suffix):
+            return []
+        tags_url = self._endpoint[:-len(suffix)] + '/api/tags'
+        try:
+            with urllib.request.urlopen(tags_url, timeout=5) as response:
+                data = json.loads(response.read().decode('utf-8'))
+        except (OSError, ValueError):
+            return []
+        models = []
+        for entry in data.get('models', []):
+            name = entry.get('name') if isinstance(entry, dict) else ''
+            if name:
+                models.append(name)
+        return models
+
+
+class LocalServerProvider(OpenAIProvider):
+    """Any OpenAI-compatible server the user runs themselves.
+
+    LM Studio, llama.cpp's llama-server, LocalAI, vLLM, Jan and others all
+    serve /v1/chat/completions, so an address and a model name are enough.
+    """
+
+    name = 'local-server'
+    label = 'Local server'
+
+    @staticmethod
+    def endpoint_for(address):
+        return _server_endpoint(
+            address or os.environ.get('AOD_LOCAL_SERVER_ENDPOINT') or
+            _DEFAULT_ENDPOINTS['local-server'], '/v1/chat/completions')
+
+    def __init__(self, api_key=None, model=None, endpoint=None):
+        self._endpoint = self.endpoint_for(endpoint)
+        self._api_key = api_key or ''
+        # Never send the environment's key to a different server typed
+        # into the settings panel.
+        if not api_key and os.environ.get('LOCAL_SERVER_API_KEY') and \
+                self._endpoint == self.endpoint_for(None):
+            self._api_key = os.environ['LOCAL_SERVER_API_KEY']
+        self.model = (model or os.environ.get(
+            'AOD_LOCAL_SERVER_MODEL', '')).strip()
+        self._user_agent = 'SugarActivityOnDemand/1.0'
+        if not self.model:
+            raise ProviderError(
+                'Enter the name of the model your local server is running.')
+
+    def supports_image_input(self):
+        return False
+
+    def _request_headers(self):
+        headers = OpenAIProvider._request_headers(self)
+        if not self._api_key:
+            del headers['Authorization']
+        return headers
+
+    def _stream_text(self, system_prompt, user_prompt, timeout, max_tokens,
+                     stream_callback, image_data=None, image_mime_type=''):
+        return _strip_reasoning(OpenAIProvider._stream_text(
+            self, system_prompt, user_prompt, max(timeout, _LOCAL_TIMEOUT),
+            max_tokens, stream_callback))
+
+    def _generate_text(self, system_prompt, user_prompt, timeout,
+                       max_tokens=None, json_response=True, image_data=None,
+                       image_mime_type=''):
+        # response_format support varies between servers (LM Studio rejects
+        # json_object with HTTP 400).  The prompts already ask for JSON and
+        # extract_json_object() checks it, so never send the field.
+        return _strip_reasoning(OpenAIProvider._generate_text(
+            self, system_prompt, user_prompt, max(timeout, _LOCAL_TIMEOUT),
+            max_tokens=max_tokens, json_response=False))
+
+
+class SugarAIProvider(LLMProvider):
+    """Sugar Labs' own Sugar-AI service (github.com/sugarlabs/sugar-ai).
+
+    The server chooses the model, so there is no model setting to offer.
+    """
+
+    name = 'sugar-ai'
+    label = 'Sugar-AI'
+    model = 'chosen by the server'
+
+    # /ask-llm-prompted answers HTTP 422 above this.
+    _MAX_LENGTH = 8192
+
+    def __init__(self, api_key=None, model=None, endpoint=None):
+        self._api_key = api_key or os.environ.get('SUGAR_AI_API_KEY', '')
+        self._endpoint = _server_endpoint(
+            endpoint or os.environ.get('AOD_SUGAR_AI_ENDPOINT') or
+            _DEFAULT_ENDPOINTS['sugar-ai'],
+            '/ask-llm-prompted',
+        )
+        if not self._api_key:
+            raise ProviderError('Sugar-AI API key is not configured.')
+
+    def generate_plan(self, system_prompt, user_prompt,
+                      timeout=_PROVIDER_PLAN_TIMEOUT):
+        return extract_json_object(
+            self._ask(system_prompt, user_prompt, timeout))
+
+    def generate_text(self, system_prompt, user_prompt,
+                      timeout=_PROVIDER_CODEGEN_TIMEOUT,
+                      stream_callback=None, max_output_tokens=None):
+        text = self._ask(
+            system_prompt, user_prompt, timeout,
+            max_tokens=max_output_tokens)
+        if stream_callback is not None:
+            try:
+                stream_callback(text)
+            except Exception:
+                pass
+        return text
+
+    def generate_activity_source(self, system_prompt, user_prompt,
+                                 timeout=_PROVIDER_CODEGEN_TIMEOUT,
+                                 stream_callback=None, max_output_tokens=None):
+        text = self.generate_text(
+            system_prompt, user_prompt, timeout,
+            stream_callback=stream_callback,
+            max_output_tokens=max_output_tokens,
+        )
+        # The service always reports finish_reason "stop", even when it ran
+        # out of tokens.  An opening code fence that never closes is the one
+        # reliable sign that the file was cut off.
+        if text.count('```') % 2:
+            raise ProviderError(
+                'Sugar-AI stopped early: the returned source is truncated. '
+                'Try a smaller activity or the compact code size.')
+        return extract_activity_source_from_response(text)
+
+    def _ask(self, system_prompt, user_prompt, timeout, max_tokens=None):
+        payload = {
+            'chat': True,
+            'messages': [
+                {'role': 'system', 'content': system_prompt},
+                {'role': 'user', 'content': user_prompt},
+            ],
+            'max_length': min(max_tokens or self._MAX_LENGTH,
+                              self._MAX_LENGTH),
+            'temperature': 0.3,
+        }
+        response_data = _post_json(
+            self._endpoint,
+            payload,
+            {
+                'X-API-Key': self._api_key,
+                'Content-Type': 'application/json',
+                'User-Agent': 'SugarActivityOnDemand/1.0',
+            },
+            # The server gives its model 120 s; wait longer than that so its
+            # own error message arrives instead of a bare client timeout.
+            max(timeout, 150),
+            'Sugar-AI',
+            # Every request counts against a small daily quota.
+            retries=0,
+        )
+        return _strip_reasoning(
+            _chat_completion_message_text(response_data, 'Sugar-AI'))
+
+
+def _server_endpoint(address, api_path):
+    """Return the request URL for a server address typed by a person.
+
+    Accepts what people actually have to hand: ``localhost:1234``,
+    ``http://192.168.1.5:11434/``, a base URL ending in ``/v1``, or the
+    complete request URL.
+    """
+    address = address.strip()
+    if '://' not in address:
+        address = 'http://' + address
+    address = address.rstrip('/')
+    try:
+        parts = urllib.parse.urlsplit(address)
+        valid = (
+            parts.scheme in ('http', 'https') and bool(parts.hostname)
+            and parts.username is None and parts.port != 0
+            and not parts.netloc.endswith(':')
+            and not any(char.isspace() for char in address)
+            and not any(char in address for char in ('?', '#', '\\'))
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ProviderError(
+            'The server address is not valid. Use something like '
+            'http://localhost:11434')
+    if address.endswith(api_path):
+        return address
+    if address.endswith('/v1'):
+        address = address[:-len('/v1')]
+    return address + api_path
+
+
+_REASONING_BLOCK = re.compile(r'\A\s*<think>.*?</think>', re.DOTALL)
+
+
+def _strip_reasoning(text):
+    """Drop the leading <think> block some open models put in their answer.
+
+    Self-hosted servers often pass it through as ordinary content, where its
+    prose and braces would be mistaken for the JSON plan or the code.
+    """
+    return _REASONING_BLOCK.sub('', text, count=1).strip()
 
 
 def _responses_endpoint(endpoint):
@@ -1521,7 +1821,8 @@ def _is_image_unsupported_error(value):
     return any(marker in lowered for marker in _IMAGE_UNSUPPORTED_MARKERS)
 
 
-def _post_json(url, payload, headers, timeout, label, safe_error=False):
+def _post_json(url, payload, headers, timeout, label, safe_error=False,
+               retries=None):
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode('utf-8'),
@@ -1529,7 +1830,8 @@ def _post_json(url, payload, headers, timeout, label, safe_error=False):
         method='POST',
     )
     try:
-        with _urlopen_with_retry(request, timeout, label) as response:
+        with _urlopen_with_retry(
+                request, timeout, label, retries=retries) as response:
             response_data = json.loads(response.read().decode('utf-8'))
     except urllib.error.HTTPError as error:
         if error.code == 402:
@@ -1591,6 +1893,15 @@ _PROVIDER_FACTORIES = {
     'freemodel': FreeModelProvider,
     'claude': ClaudeProvider,
     'ollama': OllamaProvider,
+    'local-server': LocalServerProvider,
+    'sugar-ai': SugarAIProvider,
+}
+
+# Addresses used until the user enters their own.
+_DEFAULT_ENDPOINTS = {
+    'ollama': 'http://127.0.0.1:11434',
+    'local-server': 'http://127.0.0.1:1234',
+    'sugar-ai': 'https://ai.sugarlabs.org',
 }
 
 
@@ -1604,7 +1915,10 @@ def normalize_provider_name(provider_name):
         'freemodel': 'freemodel',
         'gemini': 'gemini',
         'google': 'gemini',
+        'llama.cpp': 'local-server',
+        'lmstudio': 'local-server',
         'local': 'local-template',
+        'local-server': 'local-server',
         'local-template': 'local-template',
         'moonshot': 'moonshot',
         'none': 'local-template',
@@ -1615,6 +1929,8 @@ def normalize_provider_name(provider_name):
         'openai': 'openai',
         'openrouter': 'openrouter',
         'qwen': 'qwen',
+        'sugar-ai': 'sugar-ai',
+        'sugarai': 'sugar-ai',
         'template': 'local-template',
     }
     return aliases.get(name, name)
@@ -1653,19 +1969,16 @@ def get_default_provider_name():
 
     for name in ('gemini', 'openai', 'openrouter', 'claude', 'deepseek',
                  'qwen', 'moonshot', 'opencode', 'opencode-go',
-                 'freemodel'):
+                 'freemodel', 'sugar-ai'):
         if _is_cloud_provider_configured(name):
             return name
-    if os.environ.get('AOD_OLLAMA_MODEL') or \
-            os.environ.get('AOD_OLLAMA_URL') or \
-            os.environ.get('OLLAMA_HOST'):
-        return 'ollama'
-    return 'local-template'
+    return get_local_provider_name()
 
 
 def get_local_provider_name():
-    if _is_provider_configured('ollama'):
-        return 'ollama'
+    for name in LOCAL_PROVIDER_NAMES:
+        if _is_provider_configured(name):
+            return name
     return 'local-template'
 
 
@@ -1686,7 +1999,7 @@ def get_provider_statuses():
 
     for name in ('gemini', 'openai', 'openrouter', 'deepseek', 'qwen',
                  'moonshot', 'opencode', 'opencode-go', 'freemodel',
-                 'claude', 'ollama'):
+                 'claude', 'ollama', 'local-server', 'sugar-ai'):
         configured = _is_provider_configured(name)
         statuses.append({
             'name': name,
@@ -1706,10 +2019,13 @@ def _is_provider_configured(name):
         )
         return any((
             os.environ.get('AOD_OLLAMA_MODEL'),
+            os.environ.get('AOD_OLLAMA_ENDPOINT'),
             os.environ.get('AOD_OLLAMA_URL'),
             os.environ.get('OLLAMA_HOST'),
             provider == 'ollama',
         ))
+    if name == 'local-server':
+        return bool(os.environ.get('AOD_LOCAL_SERVER_MODEL'))
     return _is_cloud_provider_configured(name)
 
 
@@ -1732,6 +2048,7 @@ def _provider_key_env(name):
         'gemini': 'GEMINI_API_KEY',
         'openai': 'OPENAI_API_KEY',
         'claude': 'ANTHROPIC_API_KEY',
+        'sugar-ai': 'SUGAR_AI_API_KEY',
     }
     return key_by_name.get(name)
 
@@ -1752,7 +2069,10 @@ def _provider_model(name):
         'freemodel': ('AOD_FREEMODEL_MODEL', 'gpt-5.5'),
         'claude': ('AOD_CLAUDE_MODEL', 'claude-sonnet-4-6'),
         'ollama': ('AOD_OLLAMA_MODEL', 'llama3.1'),
+        'local-server': ('AOD_LOCAL_SERVER_MODEL', ''),
     }
+    if name == 'sugar-ai':
+        return SugarAIProvider.model
     env_name, default = model_env[name]
     return os.environ.get(env_name, default)
 
@@ -1760,4 +2080,6 @@ def _provider_model(name):
 def _provider_missing_reason(name):
     if name == 'ollama':
         return 'Set AOD_LLM_PROVIDER=ollama or AOD_OLLAMA_MODEL.'
+    if name == 'local-server':
+        return 'Set AOD_LOCAL_SERVER_MODEL.'
     return 'Set %s.' % _provider_key_env(name)

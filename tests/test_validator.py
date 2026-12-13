@@ -28,6 +28,17 @@ class TestAodValidator(unittest.TestCase):
         self.assertIn('Forbidden import: subprocess', report.errors)
         self.assertIn('Forbidden call: eval', report.errors)
 
+    def test_accepts_time_for_elapsed_play_timers(self):
+        # Activities that keep a play timer or a high score reach for
+        # time.time().  It is pure stdlib and grants no filesystem,
+        # network or process access, so it belongs beside datetime,
+        # which already offers the same clock.
+        report = validate_source(
+            'import time\n'
+            'started = time.time()\n'
+        )
+        self.assertNotIn('Import is not allowlisted: time', report.errors)
+
     def test_rejects_optional_modules_missing_at_runtime(self):
         with mock.patch(
                 'generation.validator._module_available',
@@ -44,6 +55,17 @@ class TestAodValidator(unittest.TestCase):
             report = validate_source('import sugargame\nimport pygame\n')
         self.assertFalse(any(
             'is not installed' in error for error in report.errors),
+            report.errors)
+
+    def test_accepts_educational_stdlib_modules(self):
+        source = (
+            'import colorsys\n'
+            'from fractions import Fraction\n'
+            'import string\n'
+        )
+        report = validate_source(source)
+        self.assertFalse(
+            any('Import is not allowlisted' in err for err in report.errors),
             report.errors)
 
     def test_codegen_prompt_bans_pygame_when_unavailable(self):
@@ -322,7 +344,10 @@ class TestAodValidator(unittest.TestCase):
         for prompt in (
                 'A counting practice for my students.',
                 'A two-digit addition practice game.',
-                'Name the color of each fruit game.'):
+                'Name the color of each fruit game.',
+                'Match the fraction pairs to clear each level.',
+                'Flip cards that appear in pairs.',
+                'Drag each pair of equal fractions into a box.'):
             spec = ActivitySpec('Solo Demo', prompt, 'logic_math', 'MIT')
             plan = enrich_plan(spec, {'template': 'utility'})
             report = validate_activity_source_for_request(source, spec, plan)
@@ -334,14 +359,18 @@ class TestAodValidator(unittest.TestCase):
     def test_real_pairing_phrases_still_trigger_two_learner_gate(self):
         source = _PLAIN_ACTIVITY_SOURCE + \
             "\n        button.set_tooltip_text('Add a note')\n"
-        spec = ActivitySpec(
-            'Pair Demo', 'Two students take turns and play together.',
-            'games', 'MIT')
-        plan = enrich_plan(spec, {'template': 'utility'})
-        report = validate_activity_source_for_request(source, spec, plan)
-        self.assertTrue(
-            any('Two-learner' in error for error in report.errors),
-            report.errors)
+        for prompt in (
+                'Two students take turns and play together.',
+                'Learners work in pairs to sort shapes.',
+                'A sorting game for a pair of students.',
+                'Student pairs solve each puzzle.'):
+            spec = ActivitySpec('Demo', prompt, 'games', 'MIT')
+            plan = enrich_plan(spec, {'template': 'utility'})
+            report = validate_activity_source_for_request(source, spec, plan)
+            with self.subTest(prompt=prompt):
+                self.assertTrue(
+                    any('Two-learner' in error for error in report.errors),
+                    report.errors)
 
     def test_source_terms_are_word_anchored(self):
         # 'return' must not satisfy the 'turn' requirement; real 'turns'
@@ -427,9 +456,12 @@ class TestAodValidator(unittest.TestCase):
         # activity Sugar-native.
         snippets = (
             "\n        button.set_tooltip_text('Add a note')\n",
-            "\n        pad = style.zoom(8)\n",
-            "\n        label.set_markup('<b>Notes</b>')\n",
-            "\n        box.get_style_context().add_class('panel')\n",
+            "\n        from sugar3.graphics import style\n"
+            "        pad = style.zoom(8)\n",
+            "\n        label = Gtk.Label()\n"
+            "        label.set_markup('<b>Notes</b>')\n",
+            "\n        box = Gtk.Box()\n"
+            "        box.get_style_context().add_class('panel')\n",
         )
         for snippet in snippets:
             source = _PLAIN_ACTIVITY_SOURCE + snippet

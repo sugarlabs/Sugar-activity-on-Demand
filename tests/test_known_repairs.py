@@ -10,6 +10,21 @@ from generation.known_repairs import find_known_api_issues
 
 class TestKnownApiRepairs(unittest.TestCase):
 
+    def test_gtk_label_font_and_missing_sugar_import(self):
+        source = (
+            'from gi.repository import Gtk\n'
+            'label = Gtk.Label(label="Δ", font_desc="Sans 48")\n'
+            'other = Gtk.Label(font_desc="Sans 14", label="ok")\n'
+            'button = sugar3.graphics.toolbutton.ToolButton("go-next")\n'
+            'custom = MyLabel(font_desc="Sans 12")\n')
+        repaired, repairs = apply_known_api_repairs(source)
+        self.assertEqual(2, repairs[0]['count'])
+        self.assertIn('import sugar3\n', repaired)
+        self.assertIn('Gtk.Label(label="Δ")', repaired)
+        self.assertIn('Gtk.Label(label="ok")', repaired)
+        self.assertIn('MyLabel(font_desc="Sans 12")', repaired)
+        self.assertEqual((repaired, []), apply_known_api_repairs(repaired))
+
     def test_adds_missing_cairo_import_for_gradient_canvas(self):
         source = (
             'import gi\n'
@@ -116,6 +131,10 @@ class TestKnownApiRepairs(unittest.TestCase):
 
     def test_repairs_failed_activity_api_spellings_only(self):
         source = (
+            'from gettext import gettext as _\n'
+            'from gi.repository import Gtk\n'
+            'from sugar3.graphics import style\n'
+            'from sugar3.graphics.toolbutton import ToolButton\n'
             'self.sym_none = Gtk.RadioToolButton()\n'
             'self.sym_none.set_tooltip(_("No symmetry"))\n'
             'button = ToolButton(icon_name="edit-undo")\n'
@@ -134,7 +153,9 @@ class TestKnownApiRepairs(unittest.TestCase):
         )
 
     def test_does_not_rewrite_unrelated_tooltip_call(self):
-        source = 'button.set_tooltip(_("Keep"))\n'
+        source = (
+            'from gettext import gettext as _\n'
+            'button.set_tooltip(_("Keep"))\n')
 
         repaired, repairs = apply_known_api_repairs(source)
 
@@ -163,6 +184,28 @@ class TestKnownApiRepairs(unittest.TestCase):
             {'journal_file_exists', 'forbidden_os_import'},
             {repair['kind'] for repair in repairs},
         )
+
+    def test_drawing_area_asks_for_the_clicks_it_handles(self):
+        source = (
+            'from gi.repository import Gdk\n'
+            'from gi.repository import Gtk\n'
+            'class Game:\n'
+            '    def build(self):\n'
+            '        self.area = Gtk.DrawingArea()\n'
+            "        self.area.connect('button-press-event', self.click)\n"
+        )
+
+        self.assertTrue(any('never asks GTK' in issue
+                            for issue in find_known_api_issues(source)))
+        repaired, repairs = apply_known_api_repairs(source)
+
+        self.assertEqual(['drawing_area_event_mask'],
+                         [repair['kind'] for repair in repairs])
+        self.assertIn(
+            '        self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)\n'
+            '        self.area.connect(', repaired)
+        self.assertEqual([], find_known_api_issues(repaired))
+        self.assertEqual((repaired, []), apply_known_api_repairs(repaired))
 
     def test_keeps_os_when_other_filesystem_usage_remains(self):
         source = (
