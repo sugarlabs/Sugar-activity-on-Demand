@@ -74,6 +74,17 @@ _PROVIDER_VARIABLES = {
         'model': 'AOD_OLLAMA_MODEL',
         'endpoint': 'AOD_OLLAMA_ENDPOINT',
     },
+    'local-server': {
+        'key': 'LOCAL_SERVER_API_KEY',
+        'model': 'AOD_LOCAL_SERVER_MODEL',
+        'endpoint': 'AOD_LOCAL_SERVER_ENDPOINT',
+        'storage': 'AOD_LOCAL_SERVER_KEY_STORAGE',
+    },
+    'sugar-ai': {
+        'key': 'SUGAR_AI_API_KEY',
+        'endpoint': 'AOD_SUGAR_AI_ENDPOINT',
+        'storage': 'AOD_SUGAR_AI_KEY_STORAGE',
+    },
 }
 
 _DEFAULT_PROVIDER_VARIABLE = 'AOD_DEFAULT_PROVIDER'
@@ -202,6 +213,8 @@ class AODCredentialStore:
             return ''
 
         status = self.provider_status(provider_name)
+        if provider_name == 'local-server':
+            return provider_name if status['model'] else ''
         if provider_name == 'ollama' or status['has_api_key']:
             return provider_name
         return ''

@@ -749,6 +749,74 @@ print('OFFSCREEN-TARGET-OK')
 '''
 
 
+_OFFSCREEN_PROVIDER_SCRIPT = '''
+import gi
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk
+
+import service.service as service_module
+from llm.providers import ProviderError
+from ui.panel import CreateAIActivityPanel
+
+
+class FakeService:
+    saved = []
+    removed = []
+
+    def preferred_provider_name(self):
+        return 'local-template'
+
+    def provider_credential_status(self, name):
+        return {'model': '', 'endpoint': '', 'storage': '',
+                'has_api_key': name == 'openrouter'}
+
+    def configure_provider(self, name, **settings):
+        self.saved.append((name, settings))
+        raise ProviderError('stop before the network test')
+
+    def remove_provider_api_key(self, name):
+        self.removed.append(name)
+
+
+fake = FakeService()
+service_module.get_service = lambda: fake
+window = Gtk.OffscreenWindow()
+panel = CreateAIActivityPanel()
+window.add(panel)
+window.show_all()
+
+
+def choose(name):
+    panel._provider_combo.set_active_id(name)
+    while Gtk.events_pending():
+        Gtk.main_iteration_do(False)
+    return (panel._provider_endpoint_entry.get_parent().get_visible(),
+            panel._provider_model_entry.get_parent().get_visible(),
+            panel._provider_key_row.get_visible())
+
+
+assert choose('ollama') == (True, True, False)
+panel._provider_endpoint_entry.set_text('http://192.168.1.5:11434')
+panel._provider_model_entry.set_text('qwen3')
+panel._provider_apply_button.clicked()
+name, settings = fake.saved[-1]
+assert name == 'ollama', name
+assert settings['endpoint'] == 'http://192.168.1.5:11434', settings
+assert settings['model'] == 'qwen3', settings
+
+assert choose('local-server') == (True, True, True)
+assert panel._provider_endpoint_entry.get_text() == ''
+assert choose('sugar-ai') == (False, False, True)
+assert panel._provider_key_entry.get_sensitive()
+
+# The default provider's key must be removable too.
+assert choose('openrouter') == (False, False, True)
+assert panel._provider_remove_button.get_sensitive()
+panel._provider_remove_button.clicked()
+assert fake.removed == ['openrouter'], fake.removed
+print('OFFSCREEN-PROVIDER-OK')
+'''
+
 _OFFSCREEN_ASK_BAR_SCRIPT = '''
 import time
 from types import SimpleNamespace
@@ -1755,6 +1823,14 @@ class TestStudioOffscreen(unittest.TestCase):
             'offscreen smoke failed:\n%s%s'
             % (completed.stdout, completed.stderr))
         self.assertIn('OFFSCREEN-OK', completed.stdout)
+
+    def test_provider_settings_match_the_selected_provider(self):
+        completed = self._run_offscreen(_OFFSCREEN_PROVIDER_SCRIPT)
+        self.assertEqual(
+            0, completed.returncode,
+            'provider settings test failed:\n%s%s'
+            % (completed.stdout, completed.stderr))
+        self.assertIn('OFFSCREEN-PROVIDER-OK', completed.stdout)
 
     def test_ask_bar_submits_in_both_modes(self):
         completed = self._run_offscreen(_OFFSCREEN_ASK_BAR_SCRIPT)

@@ -206,9 +206,13 @@ Open the create page and use the provider selector next to the prompt box.
 
 Choose a provider, paste your API key, and save. Keys are stored locally in your profile and are only used to call the provider you select.
 
+To use a model on your own computer or network, choose **Ollama** or **Local server**, enter the server address (for example `http://localhost:11434`) and the model name, then press **Save and test**. No API key is needed. *Local server* works with any OpenAI-compatible server, such as LM Studio, llama.cpp, or LocalAI.
+
+To use Sugar Labs' own [Sugar-AI](https://github.com/sugarlabs/sugar-ai) service, choose **Sugar-AI** and paste a key from <https://ai.sugarlabs.org>. The server picks the model, limits each answer to 8192 tokens, and allows a limited number of requests per day.
+
 | Option       | Details                                                                                |
 | ------------ | -------------------------------------------------------------------------------------- |
-| Providers    | OpenRouter, Gemini, OpenAI, Claude, DeepSeek, Qwen, Moonshot, Ollama                   |
+| Providers    | OpenRouter, Gemini, OpenAI, Claude, DeepSeek, Qwen, Moonshot, Sugar-AI, Ollama, Local server |
 | Default      | OpenRouter with `google/gemini-3.5-flash`                                              |
 | Offline mode | Keyless local template mode for trying the flow without an AI provider                 |
 | Overrides    | `AOD_OPENROUTER_MODEL`, `AOD_GEMINI_MODEL`, `AOD_OLLAMA_MODEL`, `AOD_OLLAMA_NUM_CTX`, and `AOD_LLM_PROVIDER` |

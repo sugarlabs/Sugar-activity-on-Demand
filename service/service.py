@@ -24,6 +24,7 @@ from service.jobs import STATUS_PLANNING
 from service.jobs import STATUS_PROVIDER
 from service.jobs import STATUS_QUEUED
 from service.jobs import STATUS_VALIDATING
+from llm.providers import LOCAL_PROVIDER_NAMES
 from llm.providers import create_provider
 from llm.providers import get_default_provider_name
 from llm.providers import get_local_provider_name
@@ -44,6 +45,13 @@ from service.sessions import TYPE_STATUS
 
 class JobCancelled(Exception):
     pass
+
+
+def _is_local_provider_saved(provider_name, settings):
+    """Whether saved settings are enough to use a keyless provider."""
+    if provider_name == 'ollama':
+        return bool(settings.get('model') or settings.get('endpoint'))
+    return provider_name == 'local-server' and bool(settings.get('model'))
 
 
 class AODService:
@@ -240,16 +248,14 @@ class AODService:
             credentials = self._credential_store.provider_status(
                 status['name']
             ) if status['name'] in known_provider_names() else {}
-            ollama_configured = status['name'] == 'ollama' and any((
-                credentials.get('model'),
-                credentials.get('endpoint'),
-            ))
+            local_configured = _is_local_provider_saved(
+                status['name'], credentials)
             if provider is not None:
                 status['available'] = True
                 status['configured'] = True
                 status['model'] = provider.model
                 status['reason'] = ''
-            elif credentials.get('has_api_key') or ollama_configured:
+            elif credentials.get('has_api_key') or local_configured:
                 status['available'] = True
                 status['configured'] = True
                 status['model'] = credentials.get('model') or status['model']
@@ -259,6 +265,18 @@ class AODService:
     def configure_provider(self, provider_name, api_key=None, model=None,
                            endpoint=None, persist=False):
         provider_name = normalize_provider_name(provider_name)
+        saved = self._credential_store.load_provider(provider_name)
+        if not persist:
+            model = model or saved['model']
+            endpoint = endpoint or saved['endpoint']
+        # Build it first: settings that cannot work (a mistyped address, no
+        # model name) must not replace ones that do.
+        provider = create_provider(
+            provider_name,
+            api_key=api_key or saved['api_key'] or None,
+            model=model or None,
+            endpoint=endpoint or None,
+        )
         if persist:
             self._credential_store.save_provider(
                 provider_name,
@@ -266,14 +284,6 @@ class AODService:
                 model=model,
                 endpoint=endpoint,
             )
-
-        saved = self._credential_store.load_provider(provider_name)
-        provider = create_provider(
-            provider_name,
-            api_key=api_key or saved['api_key'] or None,
-            model=model or saved['model'] or None,
-            endpoint=endpoint or saved['endpoint'] or None,
-        )
         if provider is None:
             return None
         return self.register_provider(provider)
@@ -312,11 +322,13 @@ class AODService:
             return provider_name in self._provider_overrides
 
     def preferred_local_provider_name(self):
-        if self.has_runtime_provider('ollama'):
-            return 'ollama'
-        ollama = self._credential_store.provider_status('ollama')
-        if ollama['model'] or ollama['endpoint']:
-            return 'ollama'
+        # With two local providers set up, honour the one saved last.
+        saved_default = self._credential_store.get_default_provider_name()
+        for name in sorted(LOCAL_PROVIDER_NAMES,
+                           key=lambda name: name != saved_default):
+            if self.has_runtime_provider(name) or _is_local_provider_saved(
+                    name, self._credential_store.provider_status(name)):
+                return name
         return get_local_provider_name()
 
     def preferred_provider_name(self):
@@ -443,18 +455,15 @@ class AODService:
                 self._job_providers.pop(job.job_id, None)
 
     def _load_saved_provider(self, provider_name):
-        if provider_name not in ('gemini', 'openai', 'openrouter',
-                                 'deepseek', 'qwen', 'moonshot', 'opencode',
-                                 'opencode-go', 'freemodel', 'claude',
-                                 'ollama'):
+        if provider_name not in known_provider_names():
             return None
 
         try:
             saved = self._credential_store.load_provider(provider_name)
-            if provider_name != 'ollama' and not saved['api_key']:
-                return None
-            if provider_name == 'ollama' and not (
-                    saved['model'] or saved['endpoint']):
+            if provider_name in LOCAL_PROVIDER_NAMES:
+                if not _is_local_provider_saved(provider_name, saved):
+                    return None
+            elif not saved['api_key']:
                 return None
 
             return create_provider(

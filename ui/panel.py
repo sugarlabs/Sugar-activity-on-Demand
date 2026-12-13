@@ -59,6 +59,7 @@ from sugar3.graphics.icon import Icon
 from sugar3.graphics.icon import _IconBuffer
 from sugar3.graphics.toolbutton import ToolButton
 
+from llm.providers import LOCAL_PROVIDER_NAMES
 from ui.ring import HomeRingLayout
 
 # Resolved relative to this module so it works from a repo checkout and
@@ -322,6 +323,7 @@ class CreateAIActivityPanel(Gtk.EventBox):
         self._template_card_buttons = {}
         self._learning_area_selection_started = False
         self._provider_combo = None
+        self._provider_key_row = None
         self._provider_key_entry = None
         self._provider_paste_button = None
         self._provider_model_entry = None
@@ -2232,7 +2234,14 @@ class CreateAIActivityPanel(Gtk.EventBox):
         selector.pack_start(combo, False, False, 0)
         combo.show()
 
+        # Servers the learner runs are set up by address and model name.
+        self._provider_endpoint_entry = self._create_provider_field(
+            selector, _('Server address'))
+        self._provider_model_entry = self._create_provider_field(
+            selector, _('Model name'))
+
         key_row = Gtk.HBox(spacing=style.zoom(6))
+        self._provider_key_row = key_row
         selector.pack_start(key_row, False, False, 0)
         key_row.show()
 
@@ -2285,11 +2294,6 @@ class CreateAIActivityPanel(Gtk.EventBox):
         action_row.pack_end(apply_button, False, False, 0)
         apply_button.show()
 
-        # Keep model/endpoint widgets as non-visible stubs so the save
-        # callback can still read them without crashing.
-        self._provider_model_entry = Gtk.Entry()
-        self._provider_endpoint_entry = Gtk.Entry()
-
         # model_switch_row (opencode-go specific)
         model_switch_row = Gtk.HBox(spacing=style.zoom(6))
         self._provider_model_switch_row = model_switch_row
@@ -2321,6 +2325,26 @@ class CreateAIActivityPanel(Gtk.EventBox):
         selector.show()
         return selector
 
+    def _create_provider_field(self, selector, label_text):
+        """Add a labelled text field and return its entry."""
+        field = Gtk.VBox(spacing=style.zoom(3))
+        selector.pack_start(field, False, False, 0)
+
+        label = Gtk.Label(label_text)
+        label.get_style_context().add_class('create-ai-meta-note')
+        label.set_xalign(0)
+        field.pack_start(label, False, False, 0)
+        label.show()
+
+        entry = Gtk.Entry()
+        label.set_mnemonic_widget(entry)
+        entry.set_size_request(-1, style.zoom(40))
+        entry.get_style_context().add_class('create-ai-provider-entry')
+        entry.connect('activate', self.__provider_apply_clicked_cb)
+        field.pack_start(entry, False, False, 0)
+        entry.show()
+        return entry
+
     def _get_provider_options(self):
         return [
             ('default', _('Automatic')),
@@ -2334,7 +2358,9 @@ class CreateAIActivityPanel(Gtk.EventBox):
             ('opencode', _('OpenCode Zen')),
             ('opencode-go', _('OpenCode Go')),
             ('claude', _('Claude')),
+            ('sugar-ai', _('Sugar-AI')),
             ('ollama', _('Ollama')),
+            ('local-server', _('Local server')),
         ]
 
     def _get_provider_label(self, provider_name):
@@ -7063,12 +7089,24 @@ class CreateAIActivityPanel(Gtk.EventBox):
             return
 
         provider_name = self._selected_options['provider']
-        cloud_provider = provider_name in (
-            'freemodel', 'openrouter', 'gemini', 'openai', 'deepseek',
-            'qwen', 'moonshot', 'opencode', 'opencode-go', 'claude')
+        local_provider = provider_name in LOCAL_PROVIDER_NAMES
+        uses_key = provider_name not in (
+            'default', 'local-template', 'ollama')
 
-        self._provider_key_entry.set_sensitive(cloud_provider)
-        self._provider_paste_button.set_sensitive(cloud_provider)
+        self._provider_endpoint_entry.get_parent().set_visible(local_provider)
+        self._provider_model_entry.get_parent().set_visible(local_provider)
+        self._provider_key_row.set_visible(provider_name != 'ollama')
+        self._provider_remove_button.set_visible(provider_name != 'ollama')
+        self._provider_key_entry.set_placeholder_text(
+            _('API key, only if your server needs one') if local_provider
+            else _('Paste your API key here'))
+        # GTK rebuilds the label widget on every call; doing that from the
+        # button's own click handler leaves its text unreadable.
+        apply_label = _('Save and test') if local_provider else _('Save key')
+        if self._provider_apply_button.get_label() != apply_label:
+            self._provider_apply_button.set_label(apply_label)
+        self._provider_key_entry.set_sensitive(uses_key)
+        self._provider_paste_button.set_sensitive(uses_key)
         self._provider_remove_button.set_sensitive(False)
 
         if self._provider_model_switch_row is not None:
@@ -7077,7 +7115,7 @@ class CreateAIActivityPanel(Gtk.EventBox):
             else:
                 self._provider_model_switch_row.hide()
 
-        if not cloud_provider:
+        if not uses_key:
             self._provider_key_entry.set_visibility(False)
 
         if provider_name == 'default':
@@ -7102,12 +7140,27 @@ class CreateAIActivityPanel(Gtk.EventBox):
         self._provider_model_entry.set_text(status['model'])
         self._provider_endpoint_entry.set_text(status['endpoint'])
         self._provider_remove_button.set_sensitive(
-            cloud_provider and status['has_api_key'])
+            uses_key and status['has_api_key'])
 
-        if provider_name == 'ollama':
+        if local_provider:
+            defaults = {
+                'ollama': ('http://localhost:11434', 'llama3.1'),
+                'local-server': (
+                    'http://localhost:1234', _('Name shown by your server')),
+            }
+            address, model = defaults[provider_name]
+            self._provider_endpoint_entry.set_placeholder_text(address)
+            self._provider_model_entry.set_placeholder_text(model)
             self._provider_status_label.set_text(
-                _('Ollama runs locally. Model and endpoint preferences are '
-                  'saved in the private Sugar profile.'))
+                _('Uses a model on your own computer or network. No account '
+                  'is needed.') if provider_name == 'ollama' else
+                _('Works with LM Studio, llama.cpp, LocalAI and other '
+                  'OpenAI-compatible servers on your own computer or '
+                  'network.'))
+        elif provider_name == 'sugar-ai' and not status['has_api_key']:
+            self._provider_status_label.set_text(
+                _('Sugar Labs\' own AI service. Sign in at ai.sugarlabs.org '
+                  'to get a key, then paste it here.'))
         elif status['storage'] == 'keyring':
             self._provider_status_label.set_text(
                 _('API key saved in the system keyring. Enter a new key only '
@@ -7156,9 +7209,12 @@ class CreateAIActivityPanel(Gtk.EventBox):
 
         self._provider_key_entry.set_text('')
         self._update_provider_controls()
+        if provider_name in LOCAL_PROVIDER_NAMES:
+            ready = _('%s is ready with model %s.')
+        else:
+            ready = _('%s is ready with model %s. The API key is not shown.')
         self._provider_status_label.set_text(
-            _('%s is ready with model %s. The API key is not shown.')
-            % (provider.label, provider.model))
+            ready % (provider.label, provider.model))
         return provider
 
     def _start_provider_test(self, provider):
@@ -7233,6 +7289,15 @@ class CreateAIActivityPanel(Gtk.EventBox):
     def _format_user_friendly_provider_error(self, error, provider):
         raw_text = self._redact_provider_error_text(error, provider)
         text_lower = raw_text.lower()
+
+        if provider.name in LOCAL_PROVIDER_NAMES:
+            # The advice below is about API keys and cloud accounts.
+            if 'http ' not in text_lower and any(
+                    term in text_lower for term in (
+                        'urlopen error', 'timed out', 'refused')):
+                return _('Could not reach %s. Check that the server is '
+                         'running and the address is right.') % provider.label
+            return raw_text
 
         if any(term in text_lower for term in (
                 '401', 'unauthorized', 'invalid api key', 'api_key_invalid',
@@ -7516,8 +7581,8 @@ if clipboard.wait_is_text_available():
         if planner == 'validate' or policy == 'strict':
             return 'local-template'
         if policy == 'local':
-            if selected == 'ollama':
-                return 'ollama'
+            if selected in LOCAL_PROVIDER_NAMES:
+                return selected
             return service.preferred_local_provider_name()
         if selected == 'default':
             preferred = service.preferred_provider_name()
@@ -9963,9 +10028,7 @@ if clipboard.wait_is_text_available():
 
     def __provider_remove_clicked_cb(self, button):
         provider_name = self._selected_options['provider']
-        if provider_name not in (
-                'freemodel', 'gemini', 'openai', 'deepseek', 'qwen', 'moonshot',
-                'opencode', 'opencode-go', 'claude'):
+        if provider_name in ('default', 'local-template', 'ollama'):
             return
 
         from service.service import get_service
@@ -10283,9 +10346,8 @@ if clipboard.wait_is_text_available():
         service = get_service()
         provider_name = self._resolve_generation_provider_name(service)
         selected_provider = self._selected_options['provider']
-        if provider_name == selected_provider and provider_name in (
-                'freemodel', 'gemini', 'openai', 'deepseek', 'qwen', 'moonshot',
-                'openrouter', 'opencode', 'opencode-go', 'claude', 'ollama'):
+        if provider_name == selected_provider and \
+                provider_name not in ('default', 'local-template'):
             if not self._configure_selected_provider(persist=True):
                 return
 

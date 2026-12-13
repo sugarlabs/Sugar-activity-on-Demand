@@ -21,13 +21,19 @@ that do not use the settings UI.
 | `OPENCODE_API_KEY` | shared OpenCode Zen/Go key |
 | `FREEMODEL_API_KEY` | FreeModel key |
 | `ANTHROPIC_API_KEY` | Claude key |
+| `SUGAR_AI_API_KEY` | Sugar-AI key |
+| `LOCAL_SERVER_API_KEY` | optional key for a local OpenAI-compatible server |
 | `OLLAMA_HOST` | Ollama base host, default `http://127.0.0.1:11434` |
 
 Each cloud provider has `AOD_<PROVIDER>_MODEL` and
 `AOD_<PROVIDER>_ENDPOINT` overrides. OpenCode Go uses
 `AOD_OPENCODE_GO_MODEL` and `AOD_OPENCODE_GO_ENDPOINT`. Ollama additionally
-accepts `AOD_OLLAMA_URL`; `AOD_OLLAMA_ENDPOINT` overrides the complete
-generation endpoint.
+accepts `AOD_OLLAMA_URL`. `AOD_LOCAL_SERVER_MODEL` is required for Local server.
+Sugar-AI has no model variable because the server chooses the model.
+
+`AOD_OLLAMA_ENDPOINT`, `AOD_LOCAL_SERVER_ENDPOINT`, and `AOD_SUGAR_AI_ENDPOINT`
+accept a server address such as `http://localhost:1234` or the complete request
+URL.
 
 Current model defaults:
 
@@ -44,6 +50,8 @@ Current model defaults:
 | FreeModel | `gpt-5.5` |
 | Claude | `claude-sonnet-4-6` |
 | Ollama | `llama3.1` |
+| Local server | none; must be set |
+| Sugar-AI | chosen by the server |
 
 <Callout type="info">
 Defaults are operational code, not a compatibility promise. Check
@@ -56,6 +64,7 @@ Defaults are operational code, not a compatibility promise. Check
 | --- | ---: | --- |
 | `AOD_PROVIDER_PLAN_TIMEOUT` | `120` | plan/enhancement request timeout in seconds |
 | `AOD_PROVIDER_CODEGEN_TIMEOUT` | `300` | code/patch request timeout in seconds |
+| `AOD_LOCAL_TIMEOUT` | `900` | minimum request timeout for Ollama and Local server |
 | `AOD_PROVIDER_TRANSIENT_RETRIES` | `2` | retries after the initial transient HTTP/network failure |
 | `AOD_CODEGEN_MAX_TOKENS` | `16384` | general code-generation budget |
 | `AOD_GEMINI_CODEGEN_MAX_OUTPUT_TOKENS` | `9000` | Gemini output budget |
