@@ -210,6 +210,13 @@ def _failure_detail(completed, project_dir):
 def _process_detail(completed, project_dir=None):
     text = (completed.stderr or '') + '\n' + (completed.stdout or '')
     lines = [line for line in text.splitlines() if line.strip()]
+    # GTK repeats a warning such as a missing icon on every redraw, which
+    # would push the actual traceback out of the report.
+    seen_warnings = set()
+    lines = [
+        line for line in lines
+        if not line.startswith('WARNING:') or
+        not (line in seen_warnings or seen_warnings.add(line))]
     tail = lines[-_DETAIL_LINES:]
     detail = '\n'.join(tail)
     if project_dir:

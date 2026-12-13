@@ -149,6 +149,17 @@ class TestRuntimeCheck(unittest.TestCase):
         for call in run.call_args_list:
             self.assertNotIn('OPENAI_API_KEY', call.kwargs['env'])
 
+    def test_repeated_warnings_do_not_hide_the_traceback(self):
+        from generation.runtime_check import _process_detail
+
+        detail = _process_detail(subprocess.CompletedProcess(
+            args=[], returncode=1, stdout='',
+            stderr='ValueError: the cause\n' +
+                   'WARNING:root:No icon with the name x\n' * 200))
+        self.assertEqual(
+            'ValueError: the cause\nWARNING:root:No icon with the name x',
+            detail)
+
     def test_candidate_failure_redacts_local_checkout_path(self):
         probe = subprocess.CompletedProcess(
             args=[], returncode=0,
