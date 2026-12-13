@@ -96,6 +96,31 @@ class TestNameCheck(unittest.TestCase):
         self.assertEqual([], find_name_issues(source))
         self.assertEqual((source, []), repair_names(source))
 
+    def test_reports_methods_the_activity_never_defines(self):
+        source = (
+            'from sugar3.activity import activity\n'
+            'class GeneratedActivity(activity.Activity):\n'
+            '    levels = 3\n'
+            '    def __init__(self, handle):\n'
+            '        activity.Activity.__init__(self, handle)\n'
+            '        self.score = 0\n'
+            "        self.connect('destroy', self._gone_cb)\n"
+            '    def draw(self):\n'
+            '        self.metadata["score"] = self.score + self.levels\n'
+            '        self.queue_draw()\n'
+            '        self.set_title(self.get_id())\n'
+            '        self.max_participants = self.get_canvas()\n'
+            "        if hasattr(self, 'later'):\n"
+            '            self.draw(self.later)\n'
+        )
+        issues = find_name_issues(source)
+        self.assertEqual(1, len(issues), issues)
+        self.assertIn('self._gone_cb is used on line 7', issues[0])
+
+        # Names from a mixin or a nested class cannot be followed.
+        self.assertEqual([], find_name_issues(source.replace(
+            '(activity.Activity):', '(activity.Activity, object):')))
+
     def test_star_import_and_broken_source_are_left_alone(self):
         for source in ('from math import *\nvalue = sin(1)\n', 'def (:\n'):
             self.assertEqual([], find_name_issues(source))

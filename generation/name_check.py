@@ -66,6 +66,13 @@ def find_name_issues(source):
                 'add `%s`' % statement if statement else
                 'define it before it is used, or remove it'))
 
+    for name, line in sorted(_undefined_members(tree).items()):
+        issues.append(
+            'self.%s is used on line %d but GeneratedActivity never defines '
+            'it, so the activity will crash in Sugar; write that method or '
+            'set that attribute in __init__, or use one that exists.'
+            % (name, line))
+
     for module, names in sorted(_missing_module_names(tree).items()):
         available = _names_in_module(module)
         if available is None:
@@ -142,6 +149,84 @@ def _undefined_names(tree):
                 ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
             bound.add(node.name)
     return {name: line for name, line in loaded.items() if name not in bound}
+
+
+def _undefined_members(tree):
+    """Map each ``self`` attribute that GeneratedActivity lacks to its line.
+
+    The preview answers any unknown attribute with a do-nothing stand-in, so
+    the runtime check cannot see these.
+    """
+    defined = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and \
+                not isinstance(node.ctx, ast.Load):
+            defined.add(node.attr)
+        elif isinstance(node, (
+                ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.add(node.name)
+        elif isinstance(node, ast.Name):
+            if node.id == 'setattr':
+                return {}
+            if not isinstance(node.ctx, ast.Load):
+                defined.add(node.id)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            # hasattr(self, 'name') and getattr(self, 'name', default).
+            defined.add(node.value)
+
+    missing = {}
+    for class_node in tree.body:
+        if not isinstance(class_node, ast.ClassDef) or \
+                class_node.name != 'GeneratedActivity' or \
+                [_last_name(base) for base in class_node.bases] != \
+                ['Activity']:
+            continue
+        for node in ast.walk(class_node):
+            if isinstance(node, ast.Attribute) and \
+                    isinstance(node.value, ast.Name) and \
+                    node.value.id == 'self' and \
+                    node.attr not in defined and \
+                    not _activity_has(node.attr):
+                missing[node.attr] = min(
+                    node.lineno, missing.get(node.attr, node.lineno))
+        # A nested class has its own ``self``.
+        if any(isinstance(node, ast.ClassDef) and node is not class_node
+               for node in ast.walk(class_node)):
+            return {}
+    return missing
+
+
+def _last_name(node):
+    return getattr(node, 'attr', getattr(node, 'id', ''))
+
+
+@functools.lru_cache(maxsize=None)
+def _activity_has(name):
+    """Return whether a Sugar Activity provides ``name`` by itself."""
+    if name.startswith('__'):
+        return True
+    for module in ('sugar3.activity.activity', 'sugar3.graphics.window'):
+        members = _members_in_module(module)
+        if members is None or name in members:
+            return True
+    try:
+        import gi
+        gi.require_version('Gtk', '3.0')
+        from gi.repository import Gtk
+    except (ImportError, ValueError):
+        return True
+    return hasattr(Gtk.Window, name)
+
+
+@functools.lru_cache(maxsize=None)
+def _members_in_module(module):
+    tree = _module_tree(module)
+    if tree is None:
+        return None
+    return frozenset(
+        node.attr if isinstance(node, ast.Attribute) else node.name
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Attribute, ast.FunctionDef)))
 
 
 def _missing_module_names(tree):
@@ -283,6 +368,17 @@ def _find_spec(module):
         return None
 
 
+def _module_tree(module):
+    origin = getattr(_find_spec(module), 'origin', None)
+    if not origin or not origin.endswith('.py'):
+        return None
+    try:
+        with open(origin, encoding='utf-8') as module_file:
+            return ast.parse(module_file.read())
+    except (OSError, SyntaxError, ValueError):
+        return None
+
+
 def _module_exists(module):
     # Without sugar3 itself there is nothing to compare against.
     return _find_spec('sugar3') is None or _find_spec(module) is not None
@@ -294,18 +390,12 @@ def _names_in_module(module):
 
     The file is read rather than imported, so checking has no side effects.
     """
-    spec = _find_spec(module)
-    origin = getattr(spec, 'origin', None)
-    if not origin or not origin.endswith('.py'):
-        return None
-    try:
-        with open(origin, encoding='utf-8') as module_file:
-            tree = ast.parse(module_file.read())
-    except (OSError, SyntaxError, ValueError):
+    tree = _module_tree(module)
+    if tree is None:
         return None
 
     names = set()
-    for directory in spec.submodule_search_locations or ():
+    for directory in _find_spec(module).submodule_search_locations or ():
         for entry in os.listdir(directory):
             names.add(os.path.splitext(entry)[0])
     pending = list(tree.body)
