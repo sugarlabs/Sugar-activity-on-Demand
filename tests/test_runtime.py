@@ -238,6 +238,27 @@ class TestRuntimeCheck(unittest.TestCase):
             'Failed while drawing or handling input.'), detail)
 
     @unittest.skipUnless(_HAVE_DISPLAY, 'needs a display')
+    def test_blank_canvas_only_rejected_with_visible_detached_controls(self):
+        source = _template_source().replace(
+            '        self.set_canvas(canvas)',
+            '        self.controls = Gtk.Box()\n'
+            '        self.add_button = Gtk.Button(label="Add")\n'
+            '        self.controls.add(self.add_button)\n'
+            '        self.controls.show_all()\n'
+            '        self.set_canvas(Gtk.DrawingArea())', 1)
+        with mock.patch.dict(os.environ, {'AOD_RUNTIME_CHECK': 'on',
+                                          'AOD_RUNTIME_SPIN_SECONDS': '0'}):
+            ok, detail = run_runtime_check(source)
+            self._skip_if_runtime_unavailable(ok, detail)
+            self.assertFalse(ok, detail)
+            self.assertIn('detached container', detail)
+            for fixed in (source.replace('self.controls.show_all()', 'pass'),
+                          source.replace('set_canvas(Gtk.DrawingArea())',
+                                         'set_canvas(self.controls)')):
+                ok, detail = run_runtime_check(fixed)
+                self.assertTrue(ok, detail)
+
+    @unittest.skipUnless(_HAVE_DISPLAY, 'needs a display')
     def test_button_must_work_before_reset_initializes_the_counter(self):
         source = _template_source().replace(
             '        self.set_canvas(canvas)',

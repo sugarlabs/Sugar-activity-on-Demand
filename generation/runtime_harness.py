@@ -151,6 +151,14 @@ def main(project_dir):
         host.destroy()
         return 1
 
+    if _blank_with_detached_controls(instance, canvas, host, Gtk):
+        sys.stderr.write(
+            'The canvas is blank and visible buttons are in a detached '
+            'container. Pass the container holding the controls to '
+            'self.set_canvas().\n')
+        host.destroy()
+        return 1
+
     _reached[0] = PHASES[3]
 
     # Some generated games invoke write_file(None) only on victory or a
@@ -181,6 +189,29 @@ def main(project_dir):
 
     print('RUNTIME-OK')
     return 0
+
+
+def _blank_with_detached_controls(instance, canvas, host, Gtk):
+    """A blank drawing surface alone is normal for drawing activities."""
+    if not isinstance(canvas, Gtk.DrawingArea):
+        return False
+    for widget in vars(instance).values():
+        if not isinstance(widget, Gtk.Button) or not widget.get_visible():
+            continue
+        root = widget.get_toplevel()
+        # Exclude toolbars, dialogs and hidden pages prepared for later.
+        if not isinstance(root, (Gtk.Box, Gtk.Grid)) or not root.get_visible():
+            continue
+        frame = host.get_pixbuf()
+        if frame is None:
+            return False
+        pixels = frame.get_pixels()
+        stride = frame.get_rowstride()
+        width = frame.get_width() * frame.get_n_channels()
+        row = pixels[:frame.get_n_channels()] * frame.get_width()
+        return all(pixels[i:i + width] == row
+                   for i in range(0, len(pixels), stride))
+    return False
 
 
 def _exercise_canvas_controls(canvas, Gdk, Gtk, GLib):
