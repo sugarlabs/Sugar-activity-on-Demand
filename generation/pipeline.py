@@ -704,8 +704,10 @@ def _generate_activity_source_with_provider(
             'labelled controls in the canvas use Gtk.Button(label=...) '
             'and connect each clicked signal to a working callback. '
             'Only toolbar items use ToolButton. For displaying changing '
-            'text use Gtk.Label with set_text or set_markup. Keep state '
-            'on self. For a matching activity let learners pick two items, '
+            'plain text use Gtk.Label.set_text. For markup use set_markup. '
+            'Initialize all state in __init__ before the first click. '
+            'A new activity starts without read_file or a reset click. '
+            'For a matching activity let learners pick two items, '
             'check the pair and give visible feedback.')
     user_prompt = build_codegen_user_prompt(spec, plan, guidance)
     progress.report('generating', 0.56,

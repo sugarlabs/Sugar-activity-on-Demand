@@ -237,6 +237,29 @@ class TestRuntimeCheck(unittest.TestCase):
         self.assertTrue(detail.endswith(
             'Failed while drawing or handling input.'), detail)
 
+    @unittest.skipUnless(_HAVE_DISPLAY, 'needs a display')
+    def test_button_must_work_before_reset_initializes_the_counter(self):
+        source = _template_source().replace(
+            '        self.set_canvas(canvas)',
+            '        box = Gtk.VBox()\n'
+            '        add = Gtk.Button(label="Add")\n'
+            '        reset = Gtk.Button(label="Reset")\n'
+            '        def increase(button):\n'
+            '            self.current_number += 2\n'
+            '        def clear(button):\n'
+            '            self.current_number = 0\n'
+            '        add.connect("clicked", increase)\n'
+            '        reset.connect("clicked", clear)\n'
+            '        box.add(add)\n'
+            '        box.add(reset)\n'
+            '        self.set_canvas(box)', 1)
+        with mock.patch.dict(os.environ, {'AOD_RUNTIME_CHECK': 'on',
+                                          'AOD_RUNTIME_SPIN_SECONDS': '0'}):
+            ok, detail = run_runtime_check(source)
+        self._skip_if_runtime_unavailable(ok, detail)
+        self.assertFalse(ok, detail)
+        self.assertIn('self.current_number += 2', detail)
+
     def test_delayed_callback_crash_fails_instead_of_shipping_partial_game(self):
         source = _template_source().replace(
             '        self.set_canvas(canvas)',

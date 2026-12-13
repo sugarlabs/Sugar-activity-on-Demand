@@ -136,7 +136,7 @@ def main(project_dir):
             canvas.emit('key-release-event', release)
             while Gtk.events_pending():
                 Gtk.main_iteration_do(False)
-        _click_drawing_areas(canvas, Gdk, Gtk, GLib)
+        _exercise_canvas_controls(canvas, Gdk, Gtk, GLib)
         _exercise_delayed_game_state(instance, canvas, Gtk, GLib)
         if spin_seconds > 0:
             loop = GLib.MainLoop()
@@ -183,20 +183,25 @@ def main(project_dir):
     return 0
 
 
-def _click_drawing_areas(canvas, Gdk, Gtk, GLib):
-    """Click across every custom-drawn widget, the way a learner would.
+def _exercise_canvas_controls(canvas, Gdk, Gtk, GLib):
+    """Exercise canvas buttons and custom-drawn widgets in display order.
 
     Mouse-driven games do nothing until the first click, so a crash in the
     click handler used to pass the gate and reach the learner.
     """
     areas = []
+    buttons = []
     pending = [canvas]
     while pending:
         widget = pending.pop()
         if isinstance(widget, Gtk.DrawingArea):
             areas.append(widget)
-        if isinstance(widget, Gtk.Container):
-            pending.extend(widget.get_children())
+        elif type(widget) is Gtk.Button:
+            # Avoid toolbars, links and GTK's own composite controls.
+            buttons.append(widget)
+        elif isinstance(widget, Gtk.Container) and not isinstance(
+                widget, (Gtk.Toolbar, Gtk.Button)):
+            pending.extend(reversed(widget.get_children()))
 
     def close_dialogs():
         # A handler may open a modal dialog, which would block this process.
@@ -207,6 +212,13 @@ def _click_drawing_areas(canvas, Gdk, Gtk, GLib):
 
     closer = GLib.timeout_add(200, close_dialogs)
     try:
+        # Keep this bounded for activities with large grids. A button
+        # can replace its page or disable other choices during a click.
+        for button in buttons[:6]:
+            if button.get_mapped() and button.is_sensitive():
+                button.clicked()
+                while Gtk.events_pending():
+                    Gtk.main_iteration_do(False)
         for area in areas:
             width = area.get_allocated_width()
             height = area.get_allocated_height()
