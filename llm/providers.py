@@ -80,6 +80,17 @@ _OPENROUTER_REASONING_CODEGEN_EFFORT = 'minimal'
 _REASONING_DISABLE_VALUES = ('none', 'false', 'off', 'disabled')
 _REASONING_SAFE_MINIMAL_EFFORT = 'minimal'
 
+# Anthropic requires an explicit cache breakpoint. These markers are the first
+# spec-dependent text in the planning and code-generation system prompts. The
+# prefix before either marker is stable across jobs. Cache minimums are model
+# dependent: both clear the default Sonnet model's 1,024-token minimum, while
+# the roughly 2K-token planning prefix silently remains uncached on models
+# requiring 4,096 tokens; the request itself is unaffected.
+_ANTHROPIC_CACHE_BREAKPOINT_MARKERS = (
+    'OPTIONAL DISCOVERY DIRECTION (DO NOT FORCE INTO FEATURES)',
+    '- Length: ',
+)
+
 
 # Rate limits and server-side hiccups usually clear within seconds, so a
 # short backoff turns "job failed" into "job took a moment longer".
@@ -127,6 +138,36 @@ def _chat_user_content(user_prompt, image_data=None, mime_type=''):
         },
     ]
 
+
+def _anthropic_system_content(system_prompt):
+    """Add a cache breakpoint without changing the prompt text or order."""
+    marker_positions = [
+        system_prompt.find(marker)
+        for marker in _ANTHROPIC_CACHE_BREAKPOINT_MARKERS
+    ]
+    marker_positions = [
+        position for position in marker_positions if position >= 0
+    ]
+
+    if not marker_positions:
+        return system_prompt
+
+    marker_index = min(marker_positions)
+
+    if marker_index == 0:
+        return system_prompt
+
+    return [
+        {
+            'type': 'text',
+            'text': system_prompt[:marker_index],
+            'cache_control': {'type': 'ephemeral'},
+        },
+        {
+            'type': 'text',
+            'text': system_prompt[marker_index:],
+        },
+    ]
 
 def _urlopen_with_retry(request, timeout, label, retries=None):
     """urlopen with short exponential backoff on transient failures.
@@ -1185,7 +1226,7 @@ class ClaudeProvider(LLMProvider):
         payload = {
             'model': self.model,
             'max_tokens': max_tokens,
-            'system': system_prompt,
+            'system': _anthropic_system_content(system_prompt),
             'messages': [
                 {'role': 'user', 'content': user_prompt},
             ],
