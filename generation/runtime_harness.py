@@ -19,6 +19,19 @@ import tempfile
 import traceback
 
 
+# How far a failing activity got, in order.  The parent process reads the
+# matching phrase to tell whether a repair moved the activity forward.
+PHASES = (
+    'loading activity.py',
+    'starting the activity',
+    'drawing or handling input',
+    'saving to or reading from the Journal',
+)
+_MAX_CALLBACK_FAILURES = 3
+
+_reached = [PHASES[0]]
+
+
 class _StartupProblems(logging.Handler):
     """Collect WARNING+ records emitted while the activity starts.
 
@@ -63,13 +76,18 @@ def main(project_dir):
     finally:
         logging.getLogger().removeHandler(problems)
     if instance is None:
+        if 'Could not load activity' not in str(canvas):
+            _reached[0] = PHASES[1]
         sys.stderr.write('Activity failed to start: %s\n' % canvas)
         return 1
+    _reached[0] = PHASES[1]
     if problems.problems:
         sys.stderr.write(
             'Activity started only in degraded mode:\n%s\n'
             % '\n\n'.join(problems.problems))
         return 1
+
+    _reached[0] = PHASES[2]
 
     # Realize the returned canvas in an offscreen toplevel. Merely creating a
     # Gtk.DrawingArea does not dispatch its draw signal, which previously let
@@ -87,8 +105,13 @@ def main(project_dir):
     previous_hook = sys.excepthook
 
     def _record_failure(exc_type, exc_value, exc_tb):
-        callback_failures.append(''.join(
-            traceback.format_exception(exc_type, exc_value, exc_tb)))
+        # A broken draw callback fails again on every frame.  Report each
+        # distinct failure once so it cannot hide the others.
+        failure = ''.join(
+            traceback.format_exception(exc_type, exc_value, exc_tb))
+        if failure not in callback_failures and \
+                len(callback_failures) < _MAX_CALLBACK_FAILURES:
+            callback_failures.append(failure)
 
     sys.excepthook = _record_failure
     try:
@@ -113,6 +136,7 @@ def main(project_dir):
             canvas.emit('key-release-event', release)
             while Gtk.events_pending():
                 Gtk.main_iteration_do(False)
+        _exercise_canvas_controls(canvas, Gdk, Gtk, GLib)
         _exercise_delayed_game_state(instance, canvas, Gtk, GLib)
         if spin_seconds > 0:
             loop = GLib.MainLoop()
@@ -126,6 +150,16 @@ def main(project_dir):
             % '\n'.join(callback_failures))
         host.destroy()
         return 1
+
+    if _blank_with_detached_controls(instance, canvas, host, Gtk):
+        sys.stderr.write(
+            'The canvas is blank and visible buttons are in a detached '
+            'container. Pass the container holding the controls to '
+            'self.set_canvas().\n')
+        host.destroy()
+        return 1
+
+    _reached[0] = PHASES[3]
 
     # Some generated games invoke write_file(None) only on victory or a
     # level transition. Exercise that same call when it exists in the source;
@@ -155,6 +189,86 @@ def main(project_dir):
 
     print('RUNTIME-OK')
     return 0
+
+
+def _blank_with_detached_controls(instance, canvas, host, Gtk):
+    """A blank drawing surface alone is normal for drawing activities."""
+    if not isinstance(canvas, Gtk.DrawingArea):
+        return False
+    for widget in vars(instance).values():
+        if not isinstance(widget, Gtk.Button) or not widget.get_visible():
+            continue
+        root = widget.get_toplevel()
+        # Exclude toolbars, dialogs and hidden pages prepared for later.
+        if not isinstance(root, (Gtk.Box, Gtk.Grid)) or not root.get_visible():
+            continue
+        frame = host.get_pixbuf()
+        if frame is None:
+            return False
+        pixels = frame.get_pixels()
+        stride = frame.get_rowstride()
+        width = frame.get_width() * frame.get_n_channels()
+        row = pixels[:frame.get_n_channels()] * frame.get_width()
+        return all(pixels[i:i + width] == row
+                   for i in range(0, len(pixels), stride))
+    return False
+
+
+def _exercise_canvas_controls(canvas, Gdk, Gtk, GLib):
+    """Exercise canvas buttons and custom-drawn widgets in display order.
+
+    Mouse-driven games do nothing until the first click, so a crash in the
+    click handler used to pass the gate and reach the learner.
+    """
+    areas = []
+    buttons = []
+    pending = [canvas]
+    while pending:
+        widget = pending.pop()
+        if isinstance(widget, Gtk.DrawingArea):
+            areas.append(widget)
+        elif type(widget) is Gtk.Button:
+            # Avoid toolbars, links and GTK's own composite controls.
+            buttons.append(widget)
+        elif isinstance(widget, Gtk.Container) and not isinstance(
+                widget, (Gtk.Toolbar, Gtk.Button)):
+            pending.extend(reversed(widget.get_children()))
+
+    def close_dialogs():
+        # A handler may open a modal dialog, which would block this process.
+        for window in Gtk.Window.list_toplevels():
+            if isinstance(window, Gtk.Dialog) and window.get_visible():
+                window.response(Gtk.ResponseType.CANCEL)
+        return True
+
+    closer = GLib.timeout_add(200, close_dialogs)
+    try:
+        # Keep this bounded for activities with large grids. A button
+        # can replace its page or disable other choices during a click.
+        for button in buttons[:6]:
+            if button.get_mapped() and button.is_sensitive():
+                button.clicked()
+                while Gtk.events_pending():
+                    Gtk.main_iteration_do(False)
+        for area in areas:
+            width = area.get_allocated_width()
+            height = area.get_allocated_height()
+            for row in range(1, 6, 2):
+                for column in range(1, 6, 2):
+                    for kind, signal in (
+                            (Gdk.EventType.BUTTON_PRESS,
+                             'button-press-event'),
+                            (Gdk.EventType.BUTTON_RELEASE,
+                             'button-release-event')):
+                        event = Gdk.Event.new(kind)
+                        event.button.button = 1
+                        event.button.x = width * column / 6.0
+                        event.button.y = height * row / 6.0
+                        area.emit(signal, event)
+                    while Gtk.events_pending():
+                        Gtk.main_iteration_do(False)
+    finally:
+        GLib.source_remove(closer)
 
 
 def _exercise_delayed_game_state(instance, canvas, Gtk, GLib):
@@ -223,5 +337,7 @@ if __name__ == '__main__':
         # BaseException: a generated sys.exit()/SystemExit must produce a
         # traceback for the repair loop, not a silent exit code.
         traceback.print_exc()
-        sys.exit(1)
+        _exit_code = 1
+    if _exit_code:
+        sys.stderr.write('Failed while %s.\n' % _reached[0])
     sys.exit(_exit_code)

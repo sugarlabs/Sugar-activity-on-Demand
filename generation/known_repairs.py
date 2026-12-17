@@ -7,11 +7,23 @@
 import ast
 import re
 
+from generation.name_check import find_name_issues
+from generation.name_check import repair_names
+
 
 _RAW_GTK_TOOL_BUTTONS = {
     'Gtk.RadioToolButton',
     'Gtk.ToggleToolButton',
     'Gtk.ToolButton',
+}
+
+# A Gtk.DrawingArea only receives these signals after it asks for them.  The
+# first mask is the one to add; any of them is enough.
+_EVENT_MASKS = {
+    'button-press-event': ('BUTTON_PRESS_MASK',),
+    'button-release-event': ('BUTTON_RELEASE_MASK',),
+    'motion-notify-event': (
+        'POINTER_MOTION_MASK', 'BUTTON_MOTION_MASK', 'BUTTON1_MOTION_MASK'),
 }
 
 _OS_PATH_EXISTS = re.compile(
@@ -90,6 +102,18 @@ def find_known_api_issues(source):
             'set_tooltip_text(), or use the corresponding sugar3 graphics '
             'tool button when it is activity chrome.'
         )
+    for target, signal, mask, _line in _deaf_drawing_areas(source):
+        issues.append(
+            '%s is a Gtk.DrawingArea connected to %s, but it never asks GTK '
+            'for that event, so the handler will never run. Call '
+            '%s.add_events(Gdk.EventMask.%s).' % (
+                target, signal, target, mask))
+
+    # The cairo message above already covers a missing cairo import.
+    issues.extend(
+        issue for issue in find_name_issues(source)
+        if not (issue.startswith("'cairo' ") and
+                _uses_bare_cairo_api_without_import(source)))
     return issues
 
 
@@ -217,7 +241,78 @@ def apply_known_api_repairs(source):
                 'replacement': '',
             })
 
+    deaf_areas = _deaf_drawing_areas(repaired)
+    if deaf_areas:
+        lines = repaired.splitlines(keepends=True)
+        for target, _signal, mask, line in sorted(
+                deaf_areas, key=lambda area: area[3], reverse=True):
+            statement = lines[line - 1]
+            indent = statement[:len(statement) - len(statement.lstrip())]
+            lines.insert(line - 1, '%s%s.add_events(Gdk.EventMask.%s)\n' % (
+                indent, target, mask))
+        repaired = ''.join(lines)
+        repairs.append({
+            'kind': 'drawing_area_event_mask',
+            'count': len(deaf_areas),
+            'replacement': 'add_events',
+        })
+
+    repaired, count = _repair_label_fonts(repaired)
+    if count:
+        repairs.append({
+            'kind': 'gtk_label_font',
+            'count': count,
+            'replacement': 'use the GTK theme font',
+        })
+
+    repaired, name_repairs = repair_names(repaired)
+    repairs.extend(name_repairs)
     return repaired, repairs
+
+
+def _repair_label_fonts(source):
+    """Drop literal font_desc arguments unsupported by GTK3 labels."""
+    if 'font_desc' not in source:
+        return source, 0
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, TypeError, ValueError):
+        return source, 0
+
+    # AST column offsets count UTF-8 bytes, including in translated labels.
+    lines = source.encode('utf-8').splitlines(keepends=True)
+    edits = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or \
+                not isinstance(node.func, ast.Attribute) or \
+                not isinstance(node.func.value, ast.Name) or \
+                node.func.value.id != 'Gtk' or node.func.attr != 'Label':
+            continue
+        for arg in node.keywords:
+            if arg.arg != 'font_desc' or not isinstance(
+                    arg.value, ast.Constant) or not isinstance(
+                        arg.value.value, str):
+                continue
+            # Python 3.8 lacks source positions on keyword nodes.
+            value = arg.value
+            line = value.lineno - 1
+            prefix = lines[line][:value.col_offset]
+            match = re.search(rb'\bfont_desc\s*=\s*$', prefix)
+            if not match or value.end_lineno != value.lineno:
+                continue
+            end = value.end_col_offset
+            start = match.start()
+            comma = re.match(rb'[ \t]*,[ \t]*', lines[line][end:])
+            if comma:
+                end += comma.end()
+            else:
+                previous = re.search(rb',[ \t]*$', prefix[:start])
+                if previous:
+                    start = previous.start()
+            edits.append((line, start, end))
+    for line, start, end in sorted(edits, reverse=True):
+        lines[line] = lines[line][:start] + lines[line][end:]
+    return b''.join(lines).decode('utf-8'), len(edits)
 
 
 def _uses_bare_cairo_api_without_import(source):
@@ -327,7 +422,41 @@ def _add_repository_import(source, name):
     return line + source
 
 
+def _deaf_drawing_areas(source):
+    """Return ``(target, signal, mask, line)`` for events never requested.
+
+    The code looks right and nothing crashes, but every click is ignored.
+    """
+    if 'ALL_EVENTS_MASK' in source:
+        return []
+    areas = _assignment_targets(source, {'Gtk.DrawingArea'})
+    if not areas:
+        return []
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        # Only a plain ``area.connect('signal', handler)`` statement has an
+        # obvious place for the missing call.
+        call = node.value if isinstance(node, ast.Expr) else None
+        if not isinstance(call, ast.Call) or not call.args or \
+                not isinstance(call.func, ast.Attribute) or \
+                call.func.attr != 'connect' or \
+                not isinstance(call.args[0], ast.Constant):
+            continue
+        target = _expression_name(call.func.value)
+        masks = _EVENT_MASKS.get(call.args[0].value)
+        if target in areas and masks and \
+                not any(mask in source for mask in masks):
+            found.append(
+                (target, call.args[0].value, masks[0], node.lineno))
+    return found
+
+
 def _raw_gtk_tool_button_targets(source):
+    return _assignment_targets(source, _RAW_GTK_TOOL_BUTTONS)
+
+
+def _assignment_targets(source, constructors):
+    """Return the names assigned from a call to one of ``constructors``."""
     try:
         tree = ast.parse(source)
     except (SyntaxError, TypeError, ValueError):
@@ -344,7 +473,7 @@ def _raw_gtk_tool_button_targets(source):
         else:
             continue
         if not isinstance(value, ast.Call) or \
-                _expression_name(value.func) not in _RAW_GTK_TOOL_BUTTONS:
+                _expression_name(value.func) not in constructors:
             continue
         for target in assignment_targets:
             name = _expression_name(target)

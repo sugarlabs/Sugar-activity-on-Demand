@@ -149,6 +149,17 @@ class TestRuntimeCheck(unittest.TestCase):
         for call in run.call_args_list:
             self.assertNotIn('OPENAI_API_KEY', call.kwargs['env'])
 
+    def test_repeated_warnings_do_not_hide_the_traceback(self):
+        from generation.runtime_check import _process_detail
+
+        detail = _process_detail(subprocess.CompletedProcess(
+            args=[], returncode=1, stdout='',
+            stderr='ValueError: the cause\n' +
+                   'WARNING:root:No icon with the name x\n' * 200))
+        self.assertEqual(
+            'ValueError: the cause\nWARNING:root:No icon with the name x',
+            detail)
+
     def test_candidate_failure_redacts_local_checkout_path(self):
         probe = subprocess.CompletedProcess(
             args=[], returncode=0,
@@ -208,6 +219,68 @@ class TestRuntimeCheck(unittest.TestCase):
         self.assertIn('ZeroDivisionError', detail)
 
     @unittest.skipUnless(_HAVE_DISPLAY, 'needs a display')
+    def test_crash_on_click_fails(self):
+        source = _template_source().replace(
+            '        self.set_canvas(',
+            '        self._probe = Gtk.DrawingArea()\n'
+            "        self._probe.connect('button-press-event', "
+            'lambda widget, event: 1 / int(event.x < 0))\n'
+            '        self.set_canvas(self._probe)\n'
+            '        return\n'
+            '        self.set_canvas(', 1)
+        with mock.patch.dict(os.environ, {'AOD_RUNTIME_CHECK': 'on'}):
+            ok, detail = run_runtime_check(source)
+        self._skip_if_runtime_unavailable(ok, detail)
+        self.assertFalse(ok)
+        # The handler fails on all nine clicks but is reported once.
+        self.assertEqual(1, detail.count('ZeroDivisionError'), detail)
+        self.assertTrue(detail.endswith(
+            'Failed while drawing or handling input.'), detail)
+
+    @unittest.skipUnless(_HAVE_DISPLAY, 'needs a display')
+    def test_blank_canvas_only_rejected_with_visible_detached_controls(self):
+        source = _template_source().replace(
+            '        self.set_canvas(canvas)',
+            '        self.controls = Gtk.Box()\n'
+            '        self.add_button = Gtk.Button(label="Add")\n'
+            '        self.controls.add(self.add_button)\n'
+            '        self.controls.show_all()\n'
+            '        self.set_canvas(Gtk.DrawingArea())', 1)
+        with mock.patch.dict(os.environ, {'AOD_RUNTIME_CHECK': 'on',
+                                          'AOD_RUNTIME_SPIN_SECONDS': '0'}):
+            ok, detail = run_runtime_check(source)
+            self._skip_if_runtime_unavailable(ok, detail)
+            self.assertFalse(ok, detail)
+            self.assertIn('detached container', detail)
+            for fixed in (source.replace('self.controls.show_all()', 'pass'),
+                          source.replace('set_canvas(Gtk.DrawingArea())',
+                                         'set_canvas(self.controls)')):
+                ok, detail = run_runtime_check(fixed)
+                self.assertTrue(ok, detail)
+
+    @unittest.skipUnless(_HAVE_DISPLAY, 'needs a display')
+    def test_button_must_work_before_reset_initializes_the_counter(self):
+        source = _template_source().replace(
+            '        self.set_canvas(canvas)',
+            '        box = Gtk.VBox()\n'
+            '        add = Gtk.Button(label="Add")\n'
+            '        reset = Gtk.Button(label="Reset")\n'
+            '        def increase(button):\n'
+            '            self.current_number += 2\n'
+            '        def clear(button):\n'
+            '            self.current_number = 0\n'
+            '        add.connect("clicked", increase)\n'
+            '        reset.connect("clicked", clear)\n'
+            '        box.add(add)\n'
+            '        box.add(reset)\n'
+            '        self.set_canvas(box)', 1)
+        with mock.patch.dict(os.environ, {'AOD_RUNTIME_CHECK': 'on',
+                                          'AOD_RUNTIME_SPIN_SECONDS': '0'}):
+            ok, detail = run_runtime_check(source)
+        self._skip_if_runtime_unavailable(ok, detail)
+        self.assertFalse(ok, detail)
+        self.assertIn('self.current_number += 2', detail)
+
     def test_delayed_callback_crash_fails_instead_of_shipping_partial_game(self):
         source = _template_source().replace(
             '        self.set_canvas(canvas)',

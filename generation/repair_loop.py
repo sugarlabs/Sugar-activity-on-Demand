@@ -18,9 +18,9 @@ import json
 import math
 
 from generation.focus import build_focused_view
-from generation.refine import REPLACE_MARKER
-from generation.refine import SEARCH_MARKER
 from generation.refine import apply_patches
+from generation.refine import clean_patch_response
+from generation.refine import iter_search_replace_blocks
 from generation.refine import parse_search_replace
 
 
@@ -310,7 +310,8 @@ def repair_candidate(provider, source, diagnostics, verify_candidate,
     active_diagnostics = diagnostics
     previous_feedback = ''
     seen_candidates = {original_hash}
-    seen_requests = set()
+    rejections = {}
+    last_request = None
 
     def record(entry):
         history.append(entry)
@@ -384,7 +385,7 @@ def repair_candidate(provider, source, diagnostics, verify_candidate,
             previous_feedback = feedback
             continue
 
-        response_text = response.strip()
+        response_text = clean_patch_response(response)
         if _contains_provider_secret(response_text, provider):
             feedback = (
                 'Provider response contained credential material and was '
@@ -396,22 +397,30 @@ def repair_candidate(provider, source, diagnostics, verify_candidate,
             ))
             previous_feedback = feedback
             continue
+        if last_request is not None:
+            rejections.setdefault(last_request, previous_feedback)
         request_key = (before_hash, _source_hash(response_text))
-        if request_key in seen_requests:
-            feedback = (
+        if request_key in rejections:
+            # Repeat why it failed.  Without the reason the model has nothing
+            # new to act on and sends the same patch again.
+            message = (
                 'The same response was already rejected for this candidate. '
                 'Use different, smaller SEARCH/REPLACE blocks that address '
                 'the diagnostics.'
             )
+            feedback = {
+                'message': message,
+                'why_it_was_rejected': rejections[request_key],
+            }
             record(_history_entry(
                 attempt, 'response_cycle_detected', before_hash,
                 active_after=before_hash,
-                error=feedback,
+                error=message,
                 rolled_back=True,
             ))
             previous_feedback = feedback
             continue
-        seen_requests.add(request_key)
+        last_request = request_key
 
         if response_text.startswith('FULLREGEN'):
             feedback = (
@@ -613,25 +622,35 @@ def _normalize_check_result(value, fallback_diagnostics):
 
 
 def _contains_only_patch_blocks(response):
+    """Return whether nothing but protocol blocks and whitespace is present.
+
+    The check walks the raw block spans rather than rebuilding each block
+    from the parsed sections.  Rebuilding compared the response against a
+    normalized copy of itself, so any normalization the parser performs --
+    an empty REPLACE section for a deletion, or a blank line at the edge of
+    a section -- made the two strings differ and a perfectly valid patch
+    was thrown away as protocol noise.
+    """
+    if not isinstance(response, str):
+        return False
+    text = response.strip()
     try:
-        patches = parse_search_replace(response)
+        spans = [
+            (start, end)
+            for _search, _replace, start, end
+            in iter_search_replace_blocks(text)
+        ]
     except ValueError:
         return False
-    if not patches:
+    if not spans:
         return False
 
     position = 0
-    for search, replace in patches:
-        while position < len(response) and response[position].isspace():
-            position += 1
-        block = (
-            '%s\n%s\n=======\n%s\n%s'
-            % (SEARCH_MARKER, search, replace, REPLACE_MARKER)
-        )
-        if not response.startswith(block, position):
+    for start, end in spans:
+        if text[position:start].strip():
             return False
-        position += len(block)
-    return not response[position:].strip()
+        position = end
+    return not text[position:].strip()
 
 
 def _apply_patches_transactionally(source, patches):
