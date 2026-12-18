@@ -131,3 +131,9 @@ class TestActivitySpec(unittest.TestCase):
             'Fractions Quiz Children',
             name_from_prompt('Create a fractions quiz for children'),
         )
+
+    def test_name_from_prompt_keeps_accented_words_whole(self):
+        self.assertEqual(
+            'Juego De Matemáticas Para',
+            name_from_prompt('Juego de matemáticas para niños'),
+        )

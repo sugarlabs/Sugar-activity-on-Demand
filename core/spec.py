@@ -9,7 +9,7 @@
 
 from dataclasses import asdict
 from dataclasses import dataclass
-import re
+import unicodedata
 
 
 CATEGORIES = (
@@ -223,7 +223,12 @@ class ActivitySpec:
 
 def name_from_prompt(prompt):
     """Build a short editable activity name from a learner prompt."""
-    words = re.findall(r"[A-Za-z0-9']+", prompt)
+    # Keep letters, combining marks and digits from any language.
+    words = ''.join(
+        char if char == "'" or unicodedata.category(char)[0] in 'LMN'
+        else ' '
+        for char in prompt
+    ).split()
     ignored = {
         'a', 'an', 'and', 'app', 'activity', 'build', 'create', 'for',
         'make', 'me', 'of', 'please', 'the', 'to', 'where', 'with',
