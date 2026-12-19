@@ -10861,7 +10861,26 @@ if clipboard.wait_is_text_available():
         showed the work, so there's no need to dump the whole plan again."""
         spec = result.spec
         name = (spec.name or _('your activity')).strip()
-        return [random.choice(self._DONE_MESSAGES).format(name=name)]
+        messages = [random.choice(self._DONE_MESSAGES).format(name=name)]
+        notice = self._template_fallback_notice(result, plan)
+        if notice:
+            messages.append(notice)
+        return messages
+
+    @staticmethod
+    def _template_fallback_notice(result, plan):
+        """Explain when the local template builder, not an AI, made this."""
+        if getattr(result, 'provider', '') != 'local':
+            return ''
+        if plan.get('provider_fallback_reason'):
+            return _(
+                'Heads up: the AI model did not answer, so I built a basic '
+                'template instead of your idea. Press Back, check your '
+                'model and API key, then send your idea again.')
+        return _(
+            'Heads up: no AI model is set up, so I built a basic template '
+            'that only borrows its name from your idea. Press Back, choose '
+            'a model and add your API key, then send your idea again.')
 
     def _generation_provider_status_text(self, result, plan):
         fallback_reason = plan.get('provider_fallback_reason', '')
