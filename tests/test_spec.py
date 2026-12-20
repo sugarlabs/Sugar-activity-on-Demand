@@ -131,3 +131,23 @@ class TestActivitySpec(unittest.TestCase):
             'Fractions Quiz Children',
             name_from_prompt('Create a fractions quiz for children'),
         )
+
+    def test_name_beyond_80_characters_produces_error(self):
+        spec = ActivitySpec(
+            name='A' * 80,
+            prompt='Create a game for practicing fractions.',
+            category='logic_math',
+            license_id='MIT',
+        )
+        self.assertEqual([], spec.validate())
+
+        spec = ActivitySpec(
+            name='A' * 81,
+            prompt='Create a game for practicing fractions.',
+            category='logic_math',
+            license_id='MIT',
+        )
+        self.assertIn(
+            'Activity name must be 80 characters or fewer.',
+            spec.validate(),
+        )
