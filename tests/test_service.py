@@ -98,6 +98,23 @@ class TestAodService(unittest.TestCase):
             for message in session.messages
         ))
 
+    def test_submit_activity_rejects_invalid_spec(self):
+        spec = ActivitySpec(
+           name='',
+           prompt='Create a quiz about queues.',
+           category='logic_math',
+           license_id='MIT',
+        )
+        self.assertEqual([], self.service.list_jobs())
+
+        with self.assertRaises(ValueError) as caught:
+            self.service.submit_activity(spec)
+
+        self.assertIn(
+          'Activity name is required.',
+          str(caught.exception))
+        self.assertEqual([], self.service.list_jobs())
+
     def test_unwatch_removes_bound_method_callback(self):
         observer = _Observer()
         self.service.watch('job-id', observer.callback)
