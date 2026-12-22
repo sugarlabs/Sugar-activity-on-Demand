@@ -169,3 +169,52 @@ class TestActivitySpec(unittest.TestCase):
             "Activity prompt must be 12000 characters or fewer.",
             spec.validate(),
         )
+
+    def test_name_from_prompt_keeps_accented_words_whole(self):
+        self.assertEqual(
+            'Juego De Matemáticas Para',
+            name_from_prompt('Juego de matemáticas para niños'),
+        )
+
+    def test_name_from_prompt_keeps_vowel_signs(self):
+        self.assertEqual(
+            'गणित का खेल',
+            name_from_prompt('गणित का खेल'),
+        )
+
+    def test_name_from_prompt_drops_emoji_leftovers(self):
+        # \u2600\ufe0f is a sun emoji, \u2764\ufe0f is a red heart.
+        self.assertEqual(
+            'Weather Game',
+            name_from_prompt('Make a \u2600\ufe0f weather game'),
+        )
+        self.assertEqual(
+            'Learning Activity',
+            name_from_prompt('\u2764\ufe0f'),
+        )
+
+    def test_name_from_prompt_drops_marks_after_a_quote(self):
+        self.assertEqual(
+            'Weather',
+            name_from_prompt("'\ufe0f weather"),
+        )
+
+    def test_name_from_prompt_keeps_joined_words_whole(self):
+        # \u200c is the zero-width non-joiner used inside Persian words.
+        self.assertEqual(
+            'بازی\u200cهای ریاضی',
+            name_from_prompt('بازی\u200cهای ریاضی'),
+        )
+
+    def test_name_from_prompt_removes_soft_hyphens(self):
+        self.assertEqual(
+            'Mathematik',
+            name_from_prompt('Mathe\u00admatik'),
+        )
+
+    def test_name_from_prompt_shortens_at_a_word_boundary(self):
+        word = 'x' * 30
+        self.assertEqual(
+            ' '.join([word.capitalize()] * 2),
+            name_from_prompt(' '.join([word] * 3)),
+        )
