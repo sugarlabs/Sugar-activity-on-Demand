@@ -58,7 +58,7 @@ def list_generated_projects(root_path=None):
         if not os.path.isfile(icon_path):
             icon_path = ''
         bundles = sorted(
-            glob.glob(os.path.join(project_path, 'dist', '*.xo')),
+            glob.glob(os.path.join(glob.escape(project_path), 'dist', '*.xo')),
             key=_safe_mtime,
         )
         projects.append({

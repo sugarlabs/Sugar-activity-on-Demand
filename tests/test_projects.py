@@ -78,6 +78,24 @@ class TestListGeneratedProjects(unittest.TestCase):
         self.assertTrue(project['bundle_path'].endswith('.xo'))
         self.assertIsInstance(project['plan'], dict)
 
+    def test_bundle_lookup_treats_project_path_literally(self):
+        project = _write_project(
+            self.root, 'Quiz[1].activity', {}, with_bundle=True)
+        _write_project(self.root, 'Quiz1.activity', {}, with_bundle=True)
+
+        listed = {p['project_path']: p for p in
+                  list_generated_projects(self.root)}
+        self.assertEqual(os.path.join(project, 'dist', 'Demo-1.xo'),
+                         listed[project]['bundle_path'])
+
+    def test_missing_bundle_does_not_match_another_project(self):
+        project = _write_project(self.root, 'Quiz[1].activity', {})
+        _write_project(self.root, 'Quiz1.activity', {}, with_bundle=True)
+
+        listed = {p['project_path']: p for p in
+                  list_generated_projects(self.root)}
+        self.assertEqual('', listed[project]['bundle_path'])
+
     def test_newest_project_first(self):
         old = _write_project(self.root, 'Old.activity', {'name': 'Old'})
         new = _write_project(self.root, 'New.activity', {'name': 'New'})
