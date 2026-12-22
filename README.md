@@ -119,7 +119,7 @@ The GTK and Sugar dependencies come from your Linux distribution, not PyPI.
 On Debian or Ubuntu:
 
 ```sh
-sudo apt install python3-gi gir1.2-gtk-3.0 python3-sugar3 sugar-toolkit-gtk3
+sudo apt install python3-gi gir1.2-gtk-3.0 python3-sugar3
 ```
 
 > The studio depends on the Sugar toolkit as a library, the same way a GTK app depends on GTK. It does not require the Sugar desktop shell.
