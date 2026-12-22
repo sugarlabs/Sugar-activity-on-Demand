@@ -34,8 +34,7 @@ check_deps() {
         echo "Missing system dependencies (PyGObject and/or the Sugar" >&2
         echo "toolkit).  On Debian/Ubuntu install them with:" >&2
         echo >&2
-        echo "  sudo apt install python3-gi gir1.2-gtk-3.0 \\" >&2
-        echo "      python3-sugar3 sugar-toolkit-gtk3" >&2
+        echo "  sudo apt install python3-gi gir1.2-gtk-3.0 python3-sugar3" >&2
         exit 1
     fi
 }
