@@ -9,7 +9,7 @@
 
 from dataclasses import asdict
 from dataclasses import dataclass
-import re
+import unicodedata
 
 
 CATEGORIES = (
@@ -54,6 +54,10 @@ LICENSE_IDS = (
     'MPL-2.0',
     'BSD-3-Clause',
 )
+
+# Invisible characters that belong inside a word: zero-width non-joiner,
+# zero-width joiner and word joiner.
+_IN_WORD = {'\u200c', '\u200d', '\u2060'}
 
 
 @dataclass
@@ -223,14 +227,34 @@ class ActivitySpec:
 
 def name_from_prompt(prompt):
     """Build a short editable activity name from a learner prompt."""
-    words = re.findall(r"[A-Za-z0-9']+", prompt)
+    # One form for accented letters, plain apostrophes, no soft hyphens.
+    prompt = unicodedata.normalize('NFC', prompt)
+    prompt = prompt.replace('\u2019', "'").replace('\u00ad', '')
+    out = []
+    for char in prompt:
+        cat = unicodedata.category(char)[0]
+        attached = bool(out) and out[-1] not in (' ', "'")
+        if char == "'" or cat in 'LN':
+            out.append(char)
+        # Marks and joiners count only when attached to a word, so an
+        # emoji's variation selector does not become a word of its own.
+        elif (cat == 'M' or char in _IN_WORD) and attached:
+            out.append(char)
+        else:
+            out.append(' ')
+    words = [w.strip("'") for w in ''.join(out).split()]
+    words = [w for w in words if w]
     ignored = {
         'a', 'an', 'and', 'app', 'activity', 'build', 'create', 'for',
         'make', 'me', 'of', 'please', 'the', 'to', 'where', 'with',
     }
     useful = [word for word in words if word.lower() not in ignored]
     selected = useful[:4] or words[:4] or ['Learning', 'Activity']
-    return ' '.join(word.capitalize() for word in selected)[:80]
+    name = ' '.join(word.capitalize() for word in selected)
+    if len(name) > 80:
+        # Cut at a space so a letter is never separated from its marks.
+        name = name[:81].rsplit(' ', 1)[0][:80]
+    return name
 
 
 def _split_confirmed_requirements(prompt):
