@@ -15,6 +15,10 @@ icon, and Sugar stroke/fill colors. `apply_generation_install_options()`:
 5. saves the choices in `aod_plan.json`;
 6. invalidates an existing bundle so the next package contains the changes.
 
+When you reopen an activity, the Studio restores the name and license saved
+for that project. These choices also appear when you install or export it
+again.
+
 ## XO bundle
 
 `package_generation_result()` calls Sugar's `bundlebuilder` for the generated

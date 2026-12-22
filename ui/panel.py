@@ -11562,7 +11562,7 @@ if clipboard.wait_is_text_available():
             return False
 
         options = self._get_license_options()
-        current = self._selected_options.get('license', 'mit')
+        current = self._generation_result.spec.license_id
 
         dialog = Gtk.Dialog(
             transient_for=self.get_toplevel(),
@@ -11620,32 +11620,29 @@ if clipboard.wait_is_text_available():
                 group, '%s — %s' % (option['label'], option['description']))
             if group is None:
                 group = radio
-            if option['value'] == current:
+            if option['spdx'] == current:
                 radio.set_active(True)
             radio.get_style_context().add_class('create-ai-dialog-radio')
             body.pack_start(radio, False, False, 0)
             radio.show()
-            buttons.append((option['value'], radio))
+            buttons.append((option, radio))
 
         response = dialog.run()
-        selected = current
-        for value, radio in buttons:
+        selected = options[0]
+        for option, radio in buttons:
             if radio.get_active():
-                selected = value
+                selected = option
                 break
         dialog.destroy()
 
         if response != Gtk.ResponseType.ACCEPT:
             return False
 
-        self._selected_options['license'] = selected
-
         from generation.pipeline import reapply_generation_license
 
-        license_info = self._get_selected_license()
         try:
             reapply_generation_license(
-                self._generation_result, license_info['spdx'])
+                self._generation_result, selected['spdx'])
         except Exception as error:
             logging.exception('Could not apply the selected license')
             if self._prompt_status_label is not None:
@@ -11654,9 +11651,10 @@ if clipboard.wait_is_text_available():
                 _('License update failed: %s') % error)
             return False
 
+        self._selected_options['license'] = selected['value']
         self._refresh_generated_context()
         self._append_chat_status(
-            _('License set to %s.') % license_info['label'])
+            _('License set to %s.') % selected['label'])
         return True
 
     def __export_xo_cb(self, button):

@@ -4,6 +4,7 @@
 
 from dataclasses import dataclass
 import ast
+import configparser
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import re
 from sugar3.activity import bundlebuilder
 
 from core.licenses import get_license
+from core.spec import LICENSE_IDS
 from generation.templates import render_activity_source
 
 
@@ -57,8 +59,29 @@ def restore_generation_result(spec, summary):
     except OSError:
         return None
 
+    spec = spec.normalized()
+    # Older Studio versions changed the manifest without updating the plan.
+    manifest = configparser.ConfigParser(interpolation=None)
+    try:
+        manifest.read_string(
+            files.get(os.path.join('activity', 'activity.info'), ''))
+        name = manifest.get('Activity', 'name', fallback='')
+        license_id = manifest.get('Activity', 'license', fallback='')
+    except configparser.Error:
+        name = license_id = ''
+
+    name = name or plan.get('name')
+    if isinstance(name, str) and name.strip():
+        spec.name = ' '.join(name.split())[:80].rstrip()
+        plan['name'] = spec.name
+    if license_id not in LICENSE_IDS:
+        license_id = plan.get('license')
+    if license_id in LICENSE_IDS:
+        spec.license_id = license_id
+        plan['license'] = license_id
+
     return GenerationResult(
-        spec=spec.normalized(),
+        spec=spec,
         plan=plan,
         project_path=project_path,
         bundle_path=bundle_path,

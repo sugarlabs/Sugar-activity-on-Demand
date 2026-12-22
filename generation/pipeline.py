@@ -475,22 +475,20 @@ def reapply_generation_license(result, license_id, activity_name=None):
     mapping, and invalidates any previously built bundle so the next
     :func:`package_generation_result` call repackages with the new license.
     """
-    name_changed = bool(
-        activity_name and activity_name.strip() and
-        result.spec.name != activity_name.strip()
-    )
-    license_changed = (result.spec.license_id != license_id)
-
-    if not name_changed and not license_changed and result.bundle_path:
+    name = (activity_name or '').strip() or result.spec.name
+    name_saved = name == result.spec.name == result.plan.get('name')
+    license_saved = (
+        license_id == result.spec.license_id == result.plan.get('license'))
+    if result.bundle_path and name_saved and license_saved:
         return result
 
-    if license_changed:
-        result.spec.license_id = license_id
-    if name_changed:
-        result.spec.name = activity_name.strip()
+    result.spec.name = name
+    result.spec.license_id = license_id
 
     result.files = apply_license_to_project(
         result.project_path, result.spec, result.plan)
+    result.plan['name'] = name
+    result.plan['license'] = license_id
     source = result.files.get('activity.py', '')
     if source:
         result.plan['source_hash'] = _source_hash(source)
@@ -546,7 +544,6 @@ def apply_generation_install_options(result, activity_name, license_id,
 
     reapply_generation_license(
         result, license_id, activity_name=name)
-    result.plan['name'] = name
     result.plan['icon_svg'] = safe_icon
     result.plan['icon_stroke_color'] = stroke_color.upper()
     result.plan['icon_fill_color'] = fill_color.upper()

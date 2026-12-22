@@ -9,12 +9,14 @@ import shutil
 import tempfile
 import unittest
 
+from core.projects import build_spec_from_plan
 from generation.generator import create_prototype_activity
 from generation.generator import build_plan
 from generation.generator import enrich_plan
 from generation.generator import infer_template
 from generation.generator import normalize_plan
 from generation.generator import read_project_files
+from generation.generator import restore_generation_result
 from generation.templates import render_activity_source
 from core.spec import ActivitySpec
 from generation.validator import validate_bundle
@@ -595,6 +597,61 @@ class TestAodGenerator(unittest.TestCase):
             'license = GPL-3.0-or-later',
             result.files['activity/activity.info'],
         )
+        saved_plan = json.loads(result.files['aod_plan.json'])
+        self.assertEqual('Renamed Activity', saved_plan['name'])
+        self.assertEqual('GPL-3.0-or-later', saved_plan['license'])
+
+    def test_restore_uses_saved_identity_from_legacy_manifest(self):
+        from generation.pipeline import reapply_generation_license
+
+        spec = ActivitySpec(
+            'Original Name', 'Create a writing activity.',
+            'creation', 'MIT', template='narrative',
+        )
+        result = create_prototype_activity(
+            spec, self.output_root, package_bundle=False)
+        reapply_generation_license(result, 'GPL-3.0-or-later',
+                                   activity_name='100% Renamed')
+
+        # Older versions updated activity.info but left stale plan fields.
+        legacy_plan = dict(
+            result.plan, name=spec.name, license=spec.license_id)
+        plan_path = os.path.join(result.project_path, 'aod_plan.json')
+        with open(plan_path, 'w', encoding='utf-8') as plan_file:
+            json.dump(legacy_plan, plan_file)
+
+        for saved_spec in (spec, build_spec_from_plan(legacy_plan)):
+            with self.subTest(prompt=saved_spec.prompt):
+                restored = restore_generation_result(
+                    saved_spec, {'project_path': result.project_path})
+                self.assertEqual('100% Renamed', restored.spec.name)
+                self.assertEqual('GPL-3.0-or-later', restored.spec.license_id)
+                self.assertEqual('100% Renamed', restored.plan['name'])
+                self.assertEqual('GPL-3.0-or-later', restored.plan['license'])
+                self.assertEqual(saved_spec.prompt, restored.spec.prompt)
+                self.assertEqual(result.bundle_id, restored.bundle_id)
+
+        self.assertEqual('Original Name', spec.name)
+        self.assertEqual('MIT', spec.license_id)
+
+    def test_restore_falls_back_to_plan_when_manifest_is_invalid(self):
+        spec = ActivitySpec(
+            'Saved Name', 'Create a writing activity.',
+            'creation', 'BSD-3-Clause', template='narrative',
+        )
+        result = create_prototype_activity(
+            spec, self.output_root, package_bundle=False)
+        manifest_path = os.path.join(
+            result.project_path, 'activity', 'activity.info')
+        with open(manifest_path, 'w', encoding='utf-8') as manifest:
+            manifest.write('invalid manifest')
+
+        original_spec = ActivitySpec(
+            'Original Name', spec.prompt, spec.category, 'MIT')
+        restored = restore_generation_result(
+            original_spec, {'project_path': result.project_path})
+        self.assertEqual(spec.name, restored.spec.name)
+        self.assertEqual(spec.license_id, restored.spec.license_id)
 
     def test_install_options_persist_name_license_and_icon_colors(self):
         from generation.icons import render_activity_icon
