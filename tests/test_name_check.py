@@ -34,6 +34,23 @@ class TestNameCheck(unittest.TestCase):
         self.assertLess(repaired.index('import time'),
                         repaired.index('class GeneratedActivity'))
 
+    def test_import_precedes_first_use_even_with_a_later_import(self):
+        source = (
+            'import os\n'
+            'radius = math.sqrt(25)\n'
+            'import random\n')
+        repaired, _repairs = repair_names(source)
+        self.assertEqual(
+            'import os\nimport math\nradius = math.sqrt(25)\nimport random\n',
+            repaired)
+        self.assertEqual((repaired, []), repair_names(repaired))
+
+    def test_import_follows_module_docstring_without_existing_imports(self):
+        source = '"""Geometry quiz."""\nradius = math.sqrt(25)\n'
+        repaired, _repairs = repair_names(source)
+        self.assertEqual('Geometry quiz.', ast.get_docstring(
+            ast.parse(repaired)))
+
     def test_adds_gi_version_when_gtk_was_never_set_up(self):
         repaired, _repairs = repair_names('window = Gtk.Window()')
         self.assertEqual(
