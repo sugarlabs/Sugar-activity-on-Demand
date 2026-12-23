@@ -255,7 +255,12 @@ def _normalize_questions(raw_questions):
 
         options = []
         if qtype in ('single', 'multi'):
-            for option in item.get('options', []) or []:
+            raw_options = item.get('options')
+            if not isinstance(raw_options, list):
+                raw_options = []
+            for option in raw_options:
+                if option is None or isinstance(option, (dict, list)):
+                    continue
                 text = str(option).strip()
                 if text and text not in options:
                     options.append(text)
