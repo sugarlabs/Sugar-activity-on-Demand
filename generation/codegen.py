@@ -366,26 +366,7 @@ def build_codegen_system_prompt(
         '- No TODO, no "placeholder", no "Add your code here", no demo '
         'strings. Every label and action is final classroom-ready text.\n'
         '- %(length_instruction)s\n'
-        '\n## Examples of richness expected per request type\n'
-        '- Drawing: tool palette (pen/eraser), color picker (≥6 colors), '
-        'brush-size slider, undo/redo stack, clear-canvas action, save-'
-        'as-PNG-to-Journal, stroke geometry persistence. Not just a '
-        'DrawingArea with one black pen.\n'
-        '- Quiz: question pool of 5+ items, randomized order, typed or '
-        'multiple-choice answers, per-question feedback, running score, '
-        'final review screen, restart action, Journal-saved progress.\n'
-        '- Board game (chess/carrom/etc.): full board widget with '
-        'visible coordinates, piece/coin rendering, turn indicator, '
-        'legal-move enforcement, captured-pieces tray, and an optional '
-        'collapsible move-log tray when the request benefits from it, plus '
-        'reset and save actions.\n'
-        '- Writing/narrative: titled text area with starter prompt, '
-        'word/character counter live-updating, save-draft + load-draft '
-        'actions, concise status, and optional formatting actions in a '
-        'contextual toolbar or palette—not a permanent reflection sidebar.\n'
-        '- Two-learner / partner: explicit Student A / Student B '
-        'labels, visible "active turn" indicator, switch-turn button, '
-        'per-learner score or contribution tally, swap-roles action.\n\n'
+        '%(richness_examples)s'
         'Allowed import roots: %(allowed)s\n'
         'Forbidden import roots: %(forbidden_imports)s\n'
         'Forbidden calls: %(forbidden_calls)s\n\n'
@@ -403,6 +384,7 @@ def build_codegen_system_prompt(
         'No extra references were retrieved.',
         'length_instruction': _CODE_SIZE_INSTRUCTIONS.get(
             code_size, _CODE_SIZE_INSTRUCTIONS['standard']),
+        'richness_examples': _richness_examples(spec, plan),
     }
 
 
@@ -425,7 +407,7 @@ def build_codegen_user_prompt(spec, plan, validation_feedback=''):
         'Normalized plan JSON:\n%s%s'
     ) % (
         spec.to_prompt(),
-        json.dumps(plan, indent=2, sort_keys=True),
+        json.dumps(plan, sort_keys=True, separators=(',', ':')),
         feedback_block,
     )
 
@@ -601,6 +583,75 @@ def _fenced_blocks(source):
             blocks.append(block)
         index = end + 3
     return blocks
+
+
+_RICHNESS_EXAMPLES = {
+    'canvas': (
+        '- Drawing: tool palette (pen/eraser), color picker (≥6 colors), '
+        'brush-size slider, undo/redo stack, clear-canvas action, save-'
+        'as-PNG-to-Journal, stroke geometry persistence. Not just a '
+        'DrawingArea with one black pen.\n'
+    ),
+    'quiz': (
+        '- Quiz: question pool of 5+ items, randomized order, typed or '
+        'multiple-choice answers, per-question feedback, running score, '
+        'final review screen, restart action, Journal-saved progress.\n'
+    ),
+    'board': (
+        '- Board game (chess/carrom/etc.): full board widget with '
+        'visible coordinates, piece/coin rendering, turn indicator, '
+        'legal-move enforcement, captured-pieces tray, and an optional '
+        'collapsible move-log tray when the request benefits from it, plus '
+        'reset and save actions.\n'
+    ),
+    'narrative': (
+        '- Writing/narrative: titled text area with starter prompt, '
+        'word/character counter live-updating, save-draft + load-draft '
+        'actions, concise status, and optional formatting actions in a '
+        'contextual toolbar or palette—not a permanent reflection sidebar.\n'
+    ),
+    'partner': (
+        '- Two-learner / partner: explicit Student A / Student B '
+        'labels, visible "active turn" indicator, switch-turn button, '
+        'per-learner score or contribution tally, swap-roles action.\n'
+    ),
+}
+
+_TEMPLATE_RICHNESS_KEYS = {
+    'canvas': ('canvas',),
+    'quiz': ('quiz',),
+    'chess': ('board',),
+    'carrom': ('board', 'partner'),
+    'grid': ('board',),
+    'narrative': ('narrative',),
+}
+
+_PARTNER_MARKERS = (
+    'two learner', 'two-learner', 'two student', 'two-student',
+    'two player', 'two-player', '2-player', 'partner', 'pair',
+    'collaborat', 'student a', 'student b', 'take turns', 'turn-based',
+)
+
+
+def _richness_examples(spec, plan):
+    """Return archetype-relevant richness examples to avoid prompt bloat."""
+    template = ''
+    if isinstance(plan, dict):
+        template = str(plan.get('template') or '').strip().lower()
+    if not template or template == 'auto':
+        template = str(getattr(spec, 'template', '') or '').strip().lower()
+
+    keys = list(_TEMPLATE_RICHNESS_KEYS.get(template, ()))
+    if not keys:
+        keys = ['canvas', 'quiz', 'board', 'narrative', 'partner']
+    else:
+        prompt_text = str(getattr(spec, 'prompt', '') or '').lower()
+        if ('partner' not in keys and
+                any(marker in prompt_text for marker in _PARTNER_MARKERS)):
+            keys.append('partner')
+
+    body = ''.join(_RICHNESS_EXAMPLES[k] for k in keys)
+    return '\n## Examples of richness expected per request type\n%s\n' % body
 
 
 def _format_references(references):
