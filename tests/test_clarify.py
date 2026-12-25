@@ -110,6 +110,32 @@ class TestGenerateQuestions(unittest.TestCase):
         self.assertEqual('text', questions[0]['type'])
         self.assertNotIn('options', questions[0])
 
+    def test_malformed_options_do_not_block_later_questions(self):
+        for options in (2, 'Easy, Hard', {'a': 'Easy', 'b': 'Hard'},
+                        [None, 'Easy']):
+            with self.subTest(options=options):
+                provider = _QuestionProvider({'questions': [
+                    {'label': 'Difficulty?', 'type': 'single',
+                     'options': options},
+                    {'label': 'Features?', 'type': 'multi',
+                     'options': ['Undo', 'Clock']},
+                ]})
+
+                first, second = generate_questions(provider, _spec())
+
+                self.assertEqual('text', first['type'])
+                self.assertNotIn('options', first)
+                self.assertEqual('multi', second['type'])
+                self.assertEqual(['Undo', 'Clock'], second['options'])
+
+    def test_numeric_choices_survive_unusable_entries(self):
+        provider = _QuestionProvider({'questions': [
+            {'label': 'Players?', 'type': 'single',
+             'options': [None, 1, {}, 2, ['Other']]},
+        ]})
+        questions = generate_questions(provider, _spec())
+        self.assertEqual(['1', '2'], questions[0]['options'])
+
     def test_one_material_question_is_kept(self):
         provider = _QuestionProvider({'questions': [
             {'id': 'a', 'label': 'Only one?', 'type': 'text'},
