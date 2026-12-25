@@ -2001,6 +2001,7 @@ from gi.repository import Gtk
 
 from core.spec import ActivitySpec
 from generation.generator import create_prototype_activity
+from generation.generator import restore_generation_result
 from ui.panel import CreateAIActivityPanel
 
 
@@ -2028,6 +2029,7 @@ window.show_all()
 panel._generation_result = result
 
 original_run = Gtk.Dialog.run
+original_spec = result.spec.normalized()
 
 original_icon = result.files['activity/activity.svg']
 Gtk.Dialog.run = lambda dialog: Gtk.ResponseType.CANCEL
@@ -2072,6 +2074,25 @@ assert 'license = GPL-3.0-or-later' in info, info
 icon = result.files['activity/activity.svg']
 assert icon == original_icon
 assert result.bundle_path == '', result.bundle_path
+
+panel._generation_result = restore_generation_result(
+    original_spec, {'project_path': result.project_path})
+panel._selected_options['license'] = 'mit'
+
+
+def check_export_license(dialog):
+    radios = (widget for widget in walk(dialog.get_content_area())
+              if isinstance(widget, Gtk.RadioButton))
+    radio = next(widget for widget in radios if widget.get_active())
+    assert radio.get_label().startswith('GPLv3+'), radio.get_label()
+    return Gtk.ResponseType.CANCEL
+
+
+Gtk.Dialog.run = check_export_license
+try:
+    assert not panel._prompt_and_apply_license('Export')
+finally:
+    Gtk.Dialog.run = original_run
 
 panel.destroy()
 window.destroy()
