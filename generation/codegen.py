@@ -365,7 +365,6 @@ def build_codegen_system_prompt(
         'undo, etc.) via Gtk.AccelGroup or key-press-event when relevant.\n'
         '- No TODO, no "placeholder", no "Add your code here", no demo '
         'strings. Every label and action is final classroom-ready text.\n'
-        '- %(length_instruction)s\n'
         '\n## Examples of richness expected per request type\n'
         '- Drawing: tool palette (pen/eraser), color picker (≥6 colors), '
         'brush-size slider, undo/redo stack, clear-canvas action, save-'
@@ -391,6 +390,7 @@ def build_codegen_system_prompt(
         'Forbidden calls: %(forbidden_calls)s\n\n'
         'Sugar Activity API reference:\n%(api_reference)s\n\n'
         'Sugar whole-interface design reference:\n%(ui_reference)s\n\n'
+        '- %(length_instruction)s\n\n'
         'Retrieved Sugar references:\n%(references)s'
     ) % {
         'rendering_guidance': _rendering_guidance(),
