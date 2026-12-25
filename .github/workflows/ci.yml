@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-gi gir1.2-gtk-3.0 python3-sugar3 \
+            python3-pytest python3-flake8 xvfb \
+            adwaita-icon-theme fonts-dejavu-core \
+            fonts-noto-core fonts-noto-color-emoji
+
+      - name: Lint (syntax errors, blocking)
+        run: >
+          /usr/bin/python3 -m flake8
+          core llm generation service exports preview ui main.py
+          --select=E9,F63,F7 --show-source
+
+      - name: Lint (full README command, informational)
+        continue-on-error: true
+        run: >
+          /usr/bin/python3 -m flake8
+          core llm generation service exports preview ui main.py
+          --count --statistics
+
+      - name: Tests
+        run: xvfb-run -a /usr/bin/python3 -m pytest tests/ -q -rs
