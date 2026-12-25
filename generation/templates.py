@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-import json
 from textwrap import dedent
 
 
@@ -131,9 +130,10 @@ def _render_shell(spec, plan, body):
         '''
     ).format(
         license_id=spec.license_id,
-        title=json.dumps(spec.name),
-        goal=json.dumps(spec.learner_goal or plan['learner_goal']),
-        steps=json.dumps(plan.get('learner_steps') or []),
+        # JSON surrogate pairs would become two characters in Python source.
+        title=repr(spec.name),
+        goal=repr(spec.learner_goal or plan['learner_goal']),
+        steps=repr(plan.get('learner_steps') or []),
         body=_indent(body.rstrip(), 4),
     )
 
@@ -1121,7 +1121,7 @@ def _render_narrative(spec, plan):
             if hasattr(self, '_editor'):
                 self._editor.get_buffer().set_text(text)
         '''
-    ).format(starter=json.dumps(starter))
+    ).format(starter=repr(starter))
 
 
 def _render_quiz(spec, plan):
