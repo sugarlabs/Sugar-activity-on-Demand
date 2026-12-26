@@ -132,6 +132,44 @@ class TestActivitySpec(unittest.TestCase):
             name_from_prompt('Create a fractions quiz for children'),
         )
 
+    def test_name_beyond_80_characters_produces_error(self):
+        spec = ActivitySpec(
+            name='A' * 80,
+            prompt='Create a game for practicing fractions.',
+            category='logic_math',
+            license_id='MIT',
+        )
+        self.assertEqual([], spec.validate())
+        spec = ActivitySpec(
+            name='A' * 81,
+            prompt='Create a game for practicing fractions.',
+            category='logic_math',
+            license_id='MIT',
+        )
+        self.assertIn(
+            'Activity name must be 80 characters or fewer.',
+            spec.validate(),
+        )
+
+    def test_prompt_beyond_max_prompt_length_produces_error(self):
+        spec = ActivitySpec(
+            name='Fraction Quest',
+            prompt='A' * 12000,
+            category='logic_math',
+            license_id='MIT',
+        )
+        self.assertEqual([], spec.validate())
+        spec = ActivitySpec(
+            name='Fraction Quest',
+            prompt='A' * 12001,
+            category='logic_math',
+            license_id='MIT',
+        )
+        self.assertIn(
+            "Activity prompt must be 12000 characters or fewer.",
+            spec.validate(),
+        )
+
     def test_name_from_prompt_keeps_accented_words_whole(self):
         self.assertEqual(
             'Juego De Matemáticas Para',
