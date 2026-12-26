@@ -10882,6 +10882,12 @@ if clipboard.wait_is_text_available():
             'that only borrows its name from your idea. Press Back, choose '
             'a model and add your API key, then send your idea again.')
 
+    @staticmethod
+    def _error_needs_model(error_text):
+        """True when the failure is only because no AI model is set up."""
+        text = str(error_text or '').lower()
+        return 'configured model' in text
+
     def _generation_provider_status_text(self, result, plan):
         fallback_reason = plan.get('provider_fallback_reason', '')
         if fallback_reason:
@@ -10976,6 +10982,7 @@ if clipboard.wait_is_text_available():
         warning), and the saved draft can be repaired again without
         re-generating the file.
         """
+        no_model = self._error_needs_model(error_text)
         self._clear_activity_preview()
         box = Gtk.VBox(spacing=style.zoom(12))
         box.set_halign(Gtk.Align.CENTER)
@@ -10991,10 +10998,16 @@ if clipboard.wait_is_text_available():
         title.get_style_context().add_class('create-ai-generated-title')
         box.pack_start(title, False, False, 0)
 
-        note = Gtk.Label(
-            _('The model wrote a draft but it did not pass every check. '
-              'Keep repairing the same draft, or open the Review tab to '
-              'read the code.'))
+        if no_model:
+            note_text = _(
+                'No AI model is set up. Press Back, choose a model and '
+                'add your API key, then try again.')
+        else:
+            note_text = _(
+                'The model wrote a draft but it did not pass every check. '
+                'Keep repairing the same draft, or open the Review tab to '
+                'read the code.')
+        note = Gtk.Label(note_text)
         note.get_style_context().add_class('create-ai-meta-note')
         note.set_line_wrap(True)
         note.set_max_width_chars(60)
@@ -11011,10 +11024,11 @@ if clipboard.wait_is_text_available():
 
         actions = Gtk.HBox(spacing=style.zoom(8))
         actions.set_halign(Gtk.Align.CENTER)
-        resume = Gtk.Button.new_with_label(_('Continue repairing'))
-        resume.get_style_context().add_class('create-ai-studio-primary')
-        resume.connect('clicked', lambda *_a: self._resume_repair(job_id))
-        actions.pack_start(resume, False, False, 0)
+        if not no_model:
+            resume = Gtk.Button.new_with_label(_('Continue repairing'))
+            resume.get_style_context().add_class('create-ai-studio-primary')
+            resume.connect('clicked', lambda *_a: self._resume_repair(job_id))
+            actions.pack_start(resume, False, False, 0)
         review = Gtk.Button.new_with_label(_('View draft code'))
         review.get_style_context().add_class('create-ai-studio-secondary')
         review.connect(
