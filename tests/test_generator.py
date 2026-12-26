@@ -226,6 +226,19 @@ class TestAodGenerator(unittest.TestCase):
         self.assertIn("set_tooltip(_('Check the current answer'))", source)
         self.assertNotIn("Gtk.Button(label=_('Check answer'))", source)
 
+    def test_quiz_ignores_empty_and_whitespace_answers(self):
+        spec = ActivitySpec(
+            name='Space',
+            prompt='Make a quiz about space.',
+            category='science',
+            license_id='MIT',
+            template='quiz',
+        )
+        plan = enrich_plan(spec, {'template': 'quiz'})
+        source = render_activity_source(spec, plan)
+        self.assertIn('if not answer:', source)
+        self.assertIn('Please enter an answer first.', source)
+        
     def test_plan_collapses_dual_sidebars_into_native_regions(self):
         spec = ActivitySpec(
             name='Symmetry Drawing',
