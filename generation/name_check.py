@@ -104,11 +104,12 @@ def repair_names(source):
     tree = _parse(source)
     if tree is None:
         return source, repairs
-    statements = sorted({
-        _IMPORT_FOR_NAME[name] for name in _undefined_names(tree)
-        if name in _IMPORT_FOR_NAME})
-    if statements:
-        source = _insert_imports(source, tree, statements)
+    missing = {name: line for name, line in _undefined_names(tree).items()
+               if name in _IMPORT_FOR_NAME}
+    if missing:
+        statements = sorted({_IMPORT_FOR_NAME[name] for name in missing})
+        source = _insert_imports(
+            source, tree, statements, min(missing.values()))
         repairs.append({
             'kind': 'missing_import',
             'count': len(statements),
@@ -326,11 +327,15 @@ def _repair_sugar_imports(source):
     return ''.join(lines), sorted(fixed)
 
 
-def _insert_imports(source, tree, statements):
-    """Add imports below the existing ones, after gi.require_version()."""
+def _insert_imports(source, tree, statements, first_use):
+    """Keep imports after setup but before any repaired name is used."""
     position = 0
+    if ast.get_docstring(tree) is not None:
+        position = tree.body[0].end_lineno
     has_gi_version = False
     for node in tree.body:
+        if node.end_lineno >= first_use:
+            break
         if isinstance(node, (
                 ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             break
