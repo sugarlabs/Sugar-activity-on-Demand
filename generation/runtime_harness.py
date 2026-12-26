@@ -207,10 +207,14 @@ def _blank_with_detached_controls(instance, canvas, host, Gtk):
             return False
         pixels = frame.get_pixels()
         stride = frame.get_rowstride()
-        width = frame.get_width() * frame.get_n_channels()
-        row = pixels[:frame.get_n_channels()] * frame.get_width()
-        return all(pixels[i:i + width] == row
-                   for i in range(0, len(pixels), stride))
+        size = frame.get_n_channels()
+        colours = {pixels[y * stride + x * size:y * stride + (x + 1) * size]
+                   for y in range(frame.get_height())
+                   for x in range(frame.get_width())}
+        # Fully transparent pixels were never painted.
+        if frame.get_has_alpha():
+            colours.discard(bytes(size))
+        return len(colours) <= 1
     return False
 
 
