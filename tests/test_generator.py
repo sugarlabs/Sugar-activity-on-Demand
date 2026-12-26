@@ -235,7 +235,7 @@ class TestAodGenerator(unittest.TestCase):
             template='quiz',
         )
         plan = enrich_plan(spec, {'template': 'quiz'})
-        source = _render_quiz(spec, plan)
+        source = render_activity_source(spec, plan)
         self.assertIn('if not answer:', source)
         self.assertIn('Please enter an answer first.', source)
         
