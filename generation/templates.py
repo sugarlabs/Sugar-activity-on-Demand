@@ -1182,6 +1182,10 @@ def _render_quiz(spec, plan):
             item = self._questions[self._question_index]
             expected = item.get('answer', 'anything').strip().lower()
             answer = self._answer_entry.get_text().strip().lower()
+            if not answer:
+                self._feedback.set_text(_('Please enter an answer first.'))
+                self._answer_entry.grab_focus()
+                return
             if expected == 'anything' or answer == expected:
                 self._score += 1
                 message = _('Good thinking!')
