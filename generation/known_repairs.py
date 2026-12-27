@@ -7,6 +7,7 @@
 import ast
 import re
 
+from generation.contrast import find_contrast_issues
 from generation.name_check import find_name_issues
 from generation.name_check import repair_names
 
@@ -114,6 +115,7 @@ def find_known_api_issues(source):
         issue for issue in find_name_issues(source)
         if not (issue.startswith("'cairo' ") and
                 _uses_bare_cairo_api_without_import(source)))
+    issues.extend(find_contrast_issues(source))
     return issues
 
 
