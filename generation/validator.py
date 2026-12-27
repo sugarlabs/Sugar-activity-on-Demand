@@ -16,6 +16,7 @@ from sugar3.bundle.helpers import bundle_from_archive
 from sugar3.bundle.helpers import bundle_from_dir
 
 from core.spec import LICENSE_IDS
+from generation.contrast import find_contrast_warnings
 from generation.known_repairs import find_known_api_issues
 
 
@@ -233,6 +234,7 @@ def validate_source(source):
     # Fail exact GTK/Sugar API mismatches before the preview subprocess
     # crashes. Saved drafts can correct the same issues locally.
     report.errors.extend(find_known_api_issues(source))
+    report.warnings.extend(find_contrast_warnings(source))
 
     return report
 
