@@ -628,6 +628,7 @@ def _render_chess(spec, plan):
 
         def _reset_board(self, button):
             self._board = self._starting_board()
+            self._move_idea.set_text('')
             self._selected_square = None
             self._turn = 'w'
             self._move_log = []
@@ -960,6 +961,7 @@ def _render_carrom(spec, plan):
 
         def _reset_match(self, button):
             self._active_player = 'A'
+            self._shot_note.set_text('')
             self._scores = {'A': 0, 'B': 0}
             self._fouls = {'A': 0, 'B': 0}
             self._coins = {'white': 9, 'black': 9, 'queen': 1}
