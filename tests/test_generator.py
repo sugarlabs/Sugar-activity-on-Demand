@@ -451,6 +451,26 @@ class TestAodGenerator(unittest.TestCase):
         self.assertIn('Switch turn', result.files['activity.py'])
         self.assertTrue(validate_project(result.project_path).valid)
 
+    @unittest.skipUnless(_has_display(), 'needs a display server')
+    def test_fresh_game_discards_pending_notes(self):
+        from preview.runner import render_activity_preview
+
+        for game in ('chess', 'carrom'):
+            with self.subTest(game=game):
+                spec = ActivitySpec(
+                    game.title(), 'Play ' + game, 'games', 'MIT',
+                    template=game)
+                result = create_prototype_activity(
+                    spec, self.output_root, package_bundle=False)
+                app, canvas, toolbar = render_activity_preview(
+                    result.project_path)
+                self.assertIsNotNone(app, canvas)
+                self.addCleanup(app.destroy)
+                entry = app._move_idea if game == 'chess' else app._shot_note
+                entry.set_text('Old plan')
+                toolbar.toolbar.get_nth_item(1).emit('clicked')
+                self.assertEqual('', entry.get_text())
+
     def test_chess_refinement_can_hide_move_tracking(self):
         spec = ActivitySpec(
             name='Clean Chess',
