@@ -74,3 +74,40 @@ class TestAodPrompts(unittest.TestCase):
     def test_rejects_non_object_json(self):
         with self.assertRaises(ValueError):
             extract_json_object('["not", "an", "object"]')
+
+    def test_extracts_json_after_latex_braces_in_prose(self):
+        value = extract_json_object(
+            'This quiz covers \\frac{1}{2} and \\sqrt{x}:\n'
+            '{"template": "quiz"}'
+        )
+        self.assertEqual('quiz', value['template'])
+
+    def test_extracts_json_after_placeholder_braces_in_prose(self):
+        value = extract_json_object(
+            'Using placeholder {score} in the UI:\n'
+            '{"template": "quiz"}'
+        )
+        self.assertEqual('quiz', value['template'])
+
+    def test_extracts_json_before_trailing_brace_note(self):
+        value = extract_json_object(
+            '{"template": "quiz"}\n'
+            'Note: replace {topic} with the lesson name.'
+        )
+        self.assertEqual('quiz', value['template'])
+
+    def test_prefers_longest_json_object_over_small_example(self):
+        value = extract_json_object(
+            'Example {"a": 1}\n'
+            '{"template": "quiz", "summary": "Real plan"}'
+        )
+        self.assertEqual('quiz', value['template'])
+        self.assertEqual('Real plan', value['summary'])
+
+    def test_rejects_broken_outer_object_with_nested_json(self):
+        with self.assertRaises(ValueError):
+            extract_json_object('{"a": 1, "inner": {"score": 0},}')
+
+    def test_rejects_truncated_outer_object_with_nested_json(self):
+        with self.assertRaises(ValueError):
+            extract_json_object('{"outer": {"score": 0}')

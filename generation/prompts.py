@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import json
+import re
 
 from generation.rag import get_api_reference
 from generation.rag import get_ui_design_reference
@@ -124,6 +125,30 @@ def build_user_prompt(spec):
     )
 
 
+def _find_json_object(text):
+    """Return the longest JSON object embedded in prose."""
+    decoder = json.JSONDecoder()
+    best, best_length = None, 0
+    position = text.find('{')
+    if position < 0:
+        raise ValueError('Provider response did not contain JSON.')
+    while position >= 0:
+        try:
+            value, end = decoder.raw_decode(text, position)
+        except json.JSONDecodeError as error:
+            # A broken object must not be replaced by one nested inside it.
+            if re.match(r'\{\s*("|[A-Za-z_]\w*\s*:)', text[position:]):
+                raise ValueError('Provider returned invalid JSON: %s' % error)
+            end = position + 1
+        else:
+            if end - position > best_length:
+                best, best_length = value, end - position
+        position = text.find('{', end)
+    if best is None:
+        raise ValueError('Provider returned invalid JSON.')
+    return best
+
+
 def extract_json_object(text):
     if not isinstance(text, str):
         raise ValueError('Provider response must be text.')
@@ -138,14 +163,7 @@ def extract_json_object(text):
     try:
         value = json.loads(candidate)
     except json.JSONDecodeError:
-        start = candidate.find('{')
-        end = candidate.rfind('}')
-        if start < 0 or end <= start:
-            raise ValueError('Provider response did not contain JSON.')
-        try:
-            value = json.loads(candidate[start:end + 1])
-        except json.JSONDecodeError as error:
-            raise ValueError('Provider returned invalid JSON: %s' % error)
+        value = _find_json_object(candidate)
 
     if not isinstance(value, dict):
         raise ValueError('Provider JSON must be an object.')
