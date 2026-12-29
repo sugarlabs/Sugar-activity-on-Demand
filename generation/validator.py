@@ -382,6 +382,14 @@ def validate_activity_source_for_request(source, spec, plan=None):
         )
 
     _check_ui_quality(report, source, source_lower, spec)
+    low_contrast = _low_contrast_css_rules(source)
+    if low_contrast:
+        report.warnings.append(
+            'Low-contrast CSS text detected (%s). Ensure foreground text '
+            'has strong contrast against its background (use dark text such '
+            'as #222222 on light/white surfaces, or set an explicit dark '
+            'background when using light text).'
+            % '; '.join(low_contrast[:3]))
 
     request_words = _tokens(request)
     overlap = request_words.intersection(_tokens(source))
@@ -519,6 +527,103 @@ def _check_ui_quality(report, source, source_lower, spec):
             'ToolbarBox as Sugar ToolButtons with real Sugar Artwork icons '
             'and tooltips; keep task-content answer/choice buttons in the '
             'workspace.' % ', '.join(sorted(set(primary_canvas_actions))))
+
+
+def _low_contrast_css_rules(source):
+    """Return descriptions of CSS blocks with unreadable fg/bg contrast."""
+    if 'color:' not in source.lower():
+        return []
+    issues = []
+    for block in re.findall(r'\{([^{}]+)\}', source):
+        fg_match = re.search(
+            r'(?<![a-z-])color\s*:\s*([^;\n}]+)', block, re.IGNORECASE)
+        if not fg_match:
+            continue
+        fg_rgb = _parse_css_color(fg_match.group(1))
+        if fg_rgb is None:
+            continue
+        fg_lum = _relative_luminance(*fg_rgb)
+        bg_match = re.search(
+            r'background(?:-color)?\s*:\s*([^;\n}]+)',
+            block,
+            re.IGNORECASE,
+        )
+        if bg_match:
+            bg_rgb = _parse_css_color(bg_match.group(1))
+            if bg_rgb is None:
+                continue
+            bg_lum = _relative_luminance(*bg_rgb)
+            ratio = _contrast_ratio(fg_lum, bg_lum)
+            if ratio < 3.0:
+                issues.append(
+                    '%s on %s (contrast %.1f:1)' % (
+                        fg_match.group(1).strip(),
+                        bg_match.group(1).strip(),
+                        ratio,
+                    ))
+        elif fg_lum > 0.65:
+            # Sugar's default workspace is white; light text without an
+            # explicit dark background in the same rule becomes invisible.
+            issues.append(
+                '%s without an explicit dark background'
+                % fg_match.group(1).strip())
+    return issues
+
+
+_NAMED_CSS_COLORS = {
+    'black': (0, 0, 0),
+    'white': (255, 255, 255),
+}
+
+
+def _parse_css_color(value):
+    token = value.strip().lower().split('!')[0].strip()
+    if token in _NAMED_CSS_COLORS:
+        return _NAMED_CSS_COLORS[token]
+    hex_match = re.fullmatch(r'#([0-9a-f]{3}|[0-9a-f]{6})', token)
+    if hex_match:
+        digits = hex_match.group(1)
+        if len(digits) == 3:
+            digits = ''.join(ch * 2 for ch in digits)
+        return (
+            int(digits[0:2], 16),
+            int(digits[2:4], 16),
+            int(digits[4:6], 16),
+        )
+    rgb_match = re.fullmatch(
+        r'rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)'
+        r'(?:\s*,\s*([0-9.]+))?\s*\)',
+        token,
+    )
+    if rgb_match:
+        alpha = rgb_match.group(4)
+        if alpha is not None and float(alpha) < 0.4:
+            return None
+        return tuple(
+            min(255, max(0, int(rgb_match.group(i))))
+            for i in (1, 2, 3)
+        )
+    return None
+
+
+def _relative_luminance(red, green, blue):
+    def linearize(channel):
+        srgb = channel / 255.0
+        if srgb <= 0.03928:
+            return srgb / 12.92
+        return ((srgb + 0.055) / 1.055) ** 2.4
+
+    return (
+        0.2126 * linearize(red)
+        + 0.7152 * linearize(green)
+        + 0.0722 * linearize(blue)
+    )
+
+
+def _contrast_ratio(lum_a, lum_b):
+    lighter = max(lum_a, lum_b)
+    darker = min(lum_a, lum_b)
+    return (lighter + 0.05) / (darker + 0.05)
 
 
 def _raw_gtk_button_labels(source):

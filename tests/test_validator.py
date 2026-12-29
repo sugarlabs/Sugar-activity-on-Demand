@@ -569,6 +569,53 @@ class TestAodValidator(unittest.TestCase):
                 for warning in report.warnings),
             report.warnings)
 
+    def test_warns_on_low_contrast_css_text(self):
+        spec = self._ui_spec()
+        plan = self._ui_plan()
+        base = render_activity_source(spec, plan)
+        bad_same_bg = base.replace(
+            '        self.set_canvas(',
+            '        css = Gtk.CssProvider()\n'
+            '        css.load_from_data(\n'
+            '            b".card { background-color: #ffffff; '
+            'color: #eeeeee; }"\n'
+            '        )\n'
+            '        self.set_canvas(', 1)
+        report = validate_activity_source_for_request(bad_same_bg, spec, plan)
+        self.assertTrue(
+            any('Low-contrast CSS text' in w for w in report.warnings),
+            report.warnings)
+
+        bad_no_bg = base.replace(
+            '        self.set_canvas(',
+            '        css = Gtk.CssProvider()\n'
+            '        css.load_from_data(b"label { color: #f5f5f5; }")\n'
+            '        self.set_canvas(', 1)
+        report = validate_activity_source_for_request(bad_no_bg, spec, plan)
+        self.assertTrue(
+            any('Low-contrast CSS text' in w for w in report.warnings),
+            report.warnings)
+
+    def test_allows_high_contrast_css_text(self):
+        spec = self._ui_spec()
+        plan = self._ui_plan()
+        base = render_activity_source(spec, plan)
+        good = base.replace(
+            '        self.set_canvas(',
+            '        css = Gtk.CssProvider()\n'
+            '        css.load_from_data(\n'
+            '            b".card { background-color: #ffffff; '
+            'color: #222222; }\\n"\n'
+            '            b".btn { background-color: #1b6d1b; '
+            'color: #ffffff; }"\n'
+            '        )\n'
+            '        self.set_canvas(', 1)
+        report = validate_activity_source_for_request(good, spec, plan)
+        self.assertFalse(
+            any('Low-contrast CSS text' in w for w in report.warnings),
+            report.warnings)
+
+
 _PLAIN_ACTIVITY_SOURCE = '''\
 # SPDX-License-Identifier: MIT
 

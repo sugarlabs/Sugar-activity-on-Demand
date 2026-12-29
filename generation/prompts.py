@@ -153,11 +153,12 @@ def extract_json_object(text):
 
 
 def _format_references(references):
+    """Format up to 3 concise RAG references for the JSON planning stage."""
     blocks = []
-    for index, document in enumerate(references[:5], 1):
+    for index, document in enumerate(references[:3], 1):
         text = ' '.join(document.text.split())
         blocks.append(
-            'Reference %d - %s:\n%s' % (index, document.title, text[:1800])
+            'Reference %d - %s:\n%s' % (index, document.title, text[:900])
         )
     return '\n\n'.join(blocks)
 
